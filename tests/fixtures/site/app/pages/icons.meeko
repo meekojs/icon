@@ -1,0 +1,68 @@
+<script lang="ts">
+	const open = signal(false)
+	const mode = signal<'lucide:moon' | 'lucide:sun'>('lucide:sun')
+	const toggleMode = (): void => {
+		mode.value = mode.value === 'lucide:sun' ? 'lucide:moon' : 'lucide:sun'
+	}
+</script>
+
+<template>
+	<main>
+		<h1>Icon</h1>
+		<p>
+			<UIIcon name="lucide:search" />
+			Search
+		</p>
+		<UIButton
+			variant="outline"
+			color="neutral"
+		>
+			<UIIcon
+				name="lucide:trash-2"
+				label="Delete"
+			/>
+		</UIButton>
+		<UIButton
+			variant="surface"
+			color="neutral"
+			on:click="() => (open.value = !open.value)"
+		>
+			<UIIcon
+				bind:name="open.value ? 'lucide:x' : 'lucide:menu'"
+				bind:label="open.value ? 'Close menu' : 'Open menu'"
+			/>
+		</UIButton>
+		<UIButton
+			variant="surface"
+			color="neutral"
+			on:click="toggleMode"
+		>
+			<UIIcon
+				bind:name="mode.value"
+				bind:label="mode.value === 'lucide:sun' ? 'Light mode' : 'Dark mode'"
+			/>
+		</UIButton>
+		<UIButton
+			aria-label="Remove"
+			variant="outline"
+			color="neutral"
+		>
+			<UIIcon name="lucide:trash-2" />
+		</UIButton>
+		<p>
+			<UIIcon
+				name="local:paw"
+				label="Meeko"
+				size="1.5em"
+			/>
+			<UIIcon
+				name="lucide:star"
+				size="16px"
+			/>
+			<UIIcon
+				name="lucide:star"
+				size="24px"
+			/>
+		</p>
+	</main>
+</template>

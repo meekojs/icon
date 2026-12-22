@@ -1,0 +1,6 @@
+<template>
+	<main>
+		<h1>Home</h1>
+		<MeekoLink to="/icons">Icons</MeekoLink>
+	</main>
+</template>
