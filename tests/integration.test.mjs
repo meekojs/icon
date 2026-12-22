@@ -6,10 +6,10 @@ import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 
-import { createFixture } from '../../../scripts/test-support/fixture.ts'
+import { meekoCli as cli } from '../scripts/meeko-package.mjs'
+import { createFixture } from '../scripts/test-support/fixture.ts'
 
 const packageRoot = fileURLToPath(new URL('..', import.meta.url))
-const cli = fileURLToPath(new URL('./cli.js', import.meta.resolve('@meekojs/meeko')))
 
 /** A consumer project with @meekojs/icon linked and Lucide as a dependency (resolved from this package). */
 async function consumer(context) {
