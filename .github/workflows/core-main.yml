@@ -1,0 +1,57 @@
+name: Contra el núcleo de main
+
+# Informativo: prueba el paquete contra el `@meekojs/meeko` de la rama principal de Meeko, empaquetado como lo
+# publicaría npm. Un fallo avisa de que el núcleo cambió algo que este paquete aún no admite; no bloquea ninguna PR.
+on:
+  schedule:
+    - cron: '23 6 * * *'
+  workflow_dispatch:
+
+env:
+  NODE_OPTIONS: --max-old-space-size=8192
+
+permissions:
+  contents: read
+
+jobs:
+  core-main:
+    name: Verificar con el núcleo de main
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: package
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: meekojs/meeko
+          ref: main
+          path: meeko
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 12.14.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+      - name: Empaquetar el núcleo
+        working-directory: meeko
+        run: |
+          pnpm install --frozen-lockfile --filter @meekojs/meeko...
+          pnpm --filter @meekojs/meeko... build
+          mkdir -p "$RUNNER_TEMP/core"
+          pnpm --filter @meekojs/meeko pack --pack-destination "$RUNNER_TEMP/core"
+      - name: Instalar el paquete con ese núcleo
+        working-directory: package
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm add --save-dev "@meekojs/meeko@file:$(ls "$RUNNER_TEMP"/core/meekojs-meeko-*.tgz)"
+          pnpm exec playwright-core install --with-deps chromium
+      - name: Verificar
+        working-directory: package
+        run: |
+          pnpm run build
+          pnpm run check
+          node --test --test-concurrency=1 tests/*.test.mjs
+          node --test --test-concurrency=1 tests/*.e2e.mjs
