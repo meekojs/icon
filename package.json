@@ -1,0 +1,91 @@
+{
+	"name": "@meekojs/icon",
+	"version": "2.7.0",
+	"description": "Typed Iconify icons for Meeko, resolved at build time.",
+	"keywords": [
+		"meeko",
+		"meeko-module",
+		"iconify",
+		"icons"
+	],
+	"homepage": "https://ui.meekojs.com/components/icon",
+	"bugs": {
+		"url": "https://github.com/meekojs/meeko/issues"
+	},
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/meekojs/icon.git"
+	},
+	"license": "MIT",
+	"sideEffects": [
+		"**/*.css",
+		"**/*.meeko"
+	],
+	"type": "module",
+	"exports": {
+		".": {
+			"types": "./dist/index.d.ts",
+			"default": "./dist/index.js"
+		},
+		"./module": {
+			"types": "./dist/module.d.ts",
+			"default": "./dist/module.js"
+		}
+	},
+	"types": "./dist/index.d.ts",
+	"files": [
+		"dist/",
+		"src/app/styles/",
+		"README.md",
+		"LICENSE",
+		"CHANGELOG.md",
+		"THIRD_PARTY_NOTICES.md"
+	],
+	"scripts": {
+		"build": "node scripts/build-package.mjs && node scripts/copy-components.mjs",
+		"check": "tsc -p tsconfig.json --noEmit",
+		"format": "prettier . --write",
+		"format:check": "prettier . --check",
+		"lint": "eslint .",
+		"prepack": "pnpm run build",
+		"test": "pnpm run build && node --test --test-concurrency=1 tests/*.test.mjs",
+		"test:e2e": "pnpm run build && node --test --test-concurrency=1 tests/*.e2e.mjs"
+	},
+	"dependencies": {
+		"@iconify/types": "^2.0.0",
+		"@iconify/utils": "^3.1.7"
+	},
+	"devDependencies": {
+		"@iconify-json/lucide": "1.2.155",
+		"@iconify-json/mdi": "^1.2.3",
+		"@iconify-json/tabler": "1.2.46",
+		"@meekojs/eslint-plugin": "^1.16.0",
+		"@meekojs/meeko": "^2.7.0",
+		"@meekojs/prettier-plugin": "^1.16.0",
+		"@meekojs/ui": "^2.7.0",
+		"@types/node": "^24.19.2",
+		"@typescript/typescript6": "6.0.2",
+		"esbuild": "0.28.2",
+		"eslint": "10.15.0",
+		"globals": "17.14.0",
+		"jiti": "2.7.0",
+		"playwright-core": "1.65.1",
+		"prettier": "^3.10.1",
+		"prettier-plugin-css-order": "2.2.0",
+		"prettier-plugin-packagejson": "3.1.0",
+		"tailwindcss": "4.3.5",
+		"typescript": "7.0.2",
+		"vite": "8.3.8"
+	},
+	"peerDependencies": {
+		"@meekojs/meeko": ">=2 <3"
+	},
+	"packageManager": "pnpm@12.14.0",
+	"engines": {
+		"node": ">=24"
+	},
+	"publishConfig": {
+		"access": "public",
+		"provenance": true
+	}
+}

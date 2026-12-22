@@ -1,0 +1,7 @@
+allowBuilds:
+  esbuild: true
+
+# Versiones de Meeko recién publicadas que pnpm aún considera demasiado nuevas.
+minimumReleaseAgeExclude:
+  - '@meekojs/meeko@2.7.0'
+  - '@meekojs/ui@2.7.0'
