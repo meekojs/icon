@@ -4,9 +4,13 @@ on:
   push:
     branches: [main]
   pull_request:
+  # `publish.yml` lo ejecuta entero antes de publicar.
+  workflow_call:
 
+# Con `github.workflow`, que en una llamada es el nombre de quien llama, un ensayo de publicación desde `main` no
+# cancela la verificación de `main`.
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.ref }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 env:

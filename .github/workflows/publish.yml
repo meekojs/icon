@@ -13,18 +13,23 @@ permissions:
   contents: read
 
 jobs:
-  verify:
-    name: Verificar
+  # Toda la CI sobre el commit que se publica, navegador y Windows incluidos.
+  ci:
+    name: CI
+    uses: ./.github/workflows/ci.yml
+
+  package:
+    name: Empaquetar
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           version: 12.14.0
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24'
           cache: pnpm
@@ -37,10 +42,7 @@ jobs:
             echo "La etiqueta $GITHUB_REF_NAME no coincide con package.json ($version)." >&2
             exit 1
           fi
-      - run: pnpm run build
-      - run: pnpm run check
-      - run: pnpm run lint
-      - run: node --test --test-concurrency=1 tests/*.test.mjs
+      # `prepack` construye `dist/`.
       - run: pnpm pack --pack-destination "$RUNNER_TEMP/tarball"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -51,7 +53,7 @@ jobs:
   publish:
     name: Publicar en npm
     if: github.ref_type == 'tag'
-    needs: verify
+    needs: [ci, package]
     environment: npm
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -59,7 +61,7 @@ jobs:
       contents: read
       id-token: write
     steps:
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24'
           registry-url: 'https://registry.npmjs.org'
@@ -76,11 +78,11 @@ jobs:
   publish-dry-run:
     name: Ensayar la publicación en npm
     if: github.ref_type != 'tag'
-    needs: verify
+    needs: [ci, package]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24'
           registry-url: 'https://registry.npmjs.org'
