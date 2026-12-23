@@ -5,3 +5,7 @@ allowBuilds:
 minimumReleaseAgeExclude:
   - '@meekojs/meeko@2.7.0'
   - '@meekojs/ui@2.7.0'
+
+# `typescript-eslint` 8.72, que fija `@meekojs/eslint-plugin`, pide `minimatch` 10, sin versión corregida. Desde la 8.73 pide la 11.
+overrides:
+  '@typescript-eslint/typescript-estree>minimatch': ^11.0.10
