@@ -1,5 +1,9 @@
 # Cambios de Meeko Icon
 
+## 2.7.1 — 2026-12-23
+
+- El paquete se publica desde su propio repositorio, sin cambios funcionales.
+
 ## 2.7.0 — 2026-12-22
 
 - Publicación coordinada con `@meekojs/meeko` 2.7.0, sin cambios funcionales en este paquete.
