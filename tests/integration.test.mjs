@@ -22,6 +22,9 @@ async function consumer(context) {
 
 const config = (icon, extra = '') => `import { defineMeekoConfig } from '@meekojs/meeko/framework'\n\nexport default defineMeekoConfig({\n\tmodules: ['@meekojs/icon'],\n\ticon: ${icon},${extra}\n})\n`
 
+/** The type error of a name outside the union. TypeScript 7.0 adds a suggestion (TS2820) that 7.1 omits for unions as large as a collection (TS2322). */
+const unknownName = (name, type) => `TS(?:2820|2322): Type '"${name}"' is not assignable to type '${type}'\\.`
+
 /** Every file of a folder, recursively. */
 async function files(directory) {
 	const entries = await readdir(directory, { withFileTypes: true })
@@ -40,11 +43,11 @@ test('meeko check types icon names in templates and in icon.include, and reports
 	assert.match(await readFile(join(generated, 'collections.d.ts'), 'utf8'), /"lucide": true/)
 	// A name outside the union is a type error of the template.
 	await put('app/pages/index.meeko', '<template><p><UIIcon name="lucide:serch" /></p></template>\n')
-	await assert.rejects(run('check'), /index\.meeko:1:\d+ TS2820: Type '"lucide:serch"' is not assignable to type 'keyof GeneratedIconNames'\. Did you mean '"lucide:search"'\?/)
+	await assert.rejects(run('check'), new RegExp(`index\\.meeko:1:\\d+ ${unknownName('lucide:serch', 'keyof GeneratedIconNames')}`))
 	await put('app/pages/index.meeko', '<template><p><UIIcon name="lucide:search" /></p></template>\n')
 	// icon.include is typed with the generated names in meeko.config.ts.
 	await put('meeko.config.ts', config(`{ collections: ['lucide'], include: ['lucide:chek'] }`))
-	await assert.rejects(run('check'), /meeko\.config\.ts:5:\d+ TS2820: Type '"lucide:chek"' is not assignable to type 'IconInclude'\. Did you mean '"lucide:check"'\?\n.*unknown icon "lucide:chek"/)
+	await assert.rejects(run('check'), new RegExp(`meeko\\.config\\.ts:5:\\d+ ${unknownName('lucide:chek', 'IconInclude')}.*\\n.*unknown icon "lucide:chek"`))
 	// A configured collection that is not installed.
 	await put('meeko.config.ts', config(`{ collections: ['lucide', 'no-such-set'] }`))
 	await assert.rejects(run('check'), /the collection "no-such-set" of icon\.collections is not installed .*pnpm add -D @iconify-json\/no-such-set/s)
@@ -129,5 +132,5 @@ test('an unknown literal name fails meeko build with its file and position', { t
 	await put('meeko.config.mjs', "export default { modules: ['@meekojs/icon'], icon: { collections: ['lucide'] } }\n")
 	await put('app/pages/index.meeko', '<template>\n\t<p><UIIcon name="lucide:serch" /></p>\n</template>\n')
 	// The type check of meeko build reports it first; the build transform (meeko dev) fails the same way, by position.
-	await assert.rejects(run('build'), /index\.meeko:2:13 TS2820: .*Did you mean '"lucide:search"'\?/)
+	await assert.rejects(run('build'), new RegExp(`index\\.meeko:2:13 ${unknownName('lucide:serch', 'keyof GeneratedIconNames')}`))
 })
