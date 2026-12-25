@@ -35,13 +35,18 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24'
+      # El núcleo se construye con Bun, el gestor de su monorepo; este paquete, con pnpm.
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: meeko/package.json
       - name: Empaquetar el núcleo
         working-directory: meeko
         run: |
-          pnpm install --frozen-lockfile --filter @meekojs/meeko...
-          pnpm --filter @meekojs/meeko... build
+          bun install --frozen-lockfile
           mkdir -p "$RUNNER_TEMP/core"
-          pnpm --filter @meekojs/meeko pack --pack-destination "$RUNNER_TEMP/core"
+          cd packages/meeko
+          # Su `prepack` construye `dist/`; no depende de ningún otro paquete del workspace.
+          bun pm pack --destination "$RUNNER_TEMP/core"
       - name: Instalar el paquete con ese núcleo
         working-directory: package
         run: |
