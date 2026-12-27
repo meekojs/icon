@@ -1,6 +1,6 @@
 # Cambios de Meeko Icon
 
-## Sin publicar
+## 2.9.0 — 2026-12-27
 
 - **Instalar una colección basta para usarla.** Sin `icon.collections`, el módulo usa todas las `@iconify-json/*` que declara el `package.json` del proyecto; `[]` no usa ninguna ([#969](https://github.com/meekojs/meeko/issues/969)).
 - **`app/icons` admite subcarpetas:** `app/icons/marcas/x.svg` es `local:marcas-x`. Antes se ignoraban sin avisar; ahora sus SVG se comprueban como los demás, así que uno mal nombrado o no válido hace fallar `meeko build` ([#969](https://github.com/meekojs/meeko/issues/969)).
