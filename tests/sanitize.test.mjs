@@ -50,3 +50,37 @@ test('invalid files fail with the file name', () => {
 test('entities in text and attributes are decoded and escaped again', () => {
 	assert.equal(sanitizeSvg('<svg viewBox="0 0 9 9"><text x="1" font-family="A &amp; B">a &lt; b</text></svg>', 'i.svg')[1], '<text x="1" font-family="A &amp; B">a &lt; b</text>')
 })
+
+const drawing = (content, root = '') => sanitizeSvg(`<svg viewBox="0 0 9 9"${root}>${content}</svg>`, 'x.svg')[1]
+
+for (const [name, value] of [
+	['image-set', "image-set('https://evil.example/x.png' 1x)"],
+	['a vendor image-set', "-webkit-image-set('https://evil.example/x.png' 1x)"],
+	['src', "src('https://evil.example/x.svg')"],
+	['an escaped url', 'u\\72l(https://evil.example/m.svg#a)'],
+	['an unclosed url', 'url(https://evil.example/m.svg#a'],
+	['an external url after an internal one', 'url(#a), url(https://evil.example/m.svg#a)'],
+	['an entity in the scheme', 'url(&#104;ttps://evil.example/m.svg#a)'],
+])
+	test(`a reference outside the icon is removed: ${name}`, () => {
+		assert.equal(drawing(`<path mask="${value}" d="M1 1"/>`), '<path d="M1 1"/>')
+		assert.equal(drawing(`<path style="mask:${value}" d="M1 1"/>`), '<path d="M1 1"/>')
+		assert.equal(drawing(`<style>path{mask:${value}}</style><path d="M1 1"/>`), '<path d="M1 1"/>')
+	})
+
+test('transforms, color functions and internal references are kept', () => {
+	const body = '<g transform="translate(1 2) rotate(45)"><path fill="rgb(1, 2, 3)" d="M1 1"/><path fill="hsl(10 20% 30%)" mask="url(#m)" d="M2 2"/></g>'
+	assert.equal(drawing(body), body)
+})
+
+for (const [name, content, expected] of [
+	['a white mask keeps its luminance', '<mask id="m"><rect fill="white"/></mask><path mask="url(#m)" fill="#111" d="M1 1"/>', '<mask id="m"><rect fill="white"/></mask><path mask="url(#m)" fill="currentColor" d="M1 1"/>'],
+	['a white clip path does not count as a color', '<path clip-path="url(#c)" fill="#111" d="M1 1"/><clipPath id="c"><rect fill="white"/></clipPath>', '<path clip-path="url(#c)" fill="currentColor" d="M1 1"/><clipPath id="c"><rect fill="white"/></clipPath>'],
+	['the default black counts next to another color', '<path d="M1 1"/><path fill="red" d="M2 2"/>', '<path d="M1 1"/><path fill="red" d="M2 2"/>'],
+	['one color written in several ways is one color', '<path fill="#000" d="M1 1"/><path fill="black" d="M2 2"/><path fill="rgb(0, 0, 0)" d="M3 3"/><path d="M4 4"/>', '<path fill="currentColor" d="M1 1"/><path fill="currentColor" d="M2 2"/><path fill="currentColor" d="M3 3"/><path d="M4 4"/>'],
+	['a line drawing without fill="none" is monochrome', '<path stroke="#333" d="M1 1"/>', '<path stroke="currentColor" d="M1 1"/>'],
+	['the rules of <style> become attributes', '<style>/* x */ .a, .b { fill: red } .b { fill: blue !important; behavior: url(x) } @media (prefers-color-scheme: dark) { .a { fill: white } }</style><path class="a" d="M1 1"/><path class="b" d="M2 2"/>', '<path d="M1 1" fill="red"/><path d="M2 2" fill="blue"/>'],
+	['a <style> in CDATA works too', '<style><![CDATA[#a{fill:red}]]></style><path id="a" d="M1 1"/><path fill="blue" d="M2 2"/>', '<path id="a" d="M1 1" fill="red"/><path fill="blue" d="M2 2"/>'],
+	['style wins over <style>, and <style> over attributes', '<style>path{fill:blue;stroke:blue}</style><path fill="green" style="fill:red" d="M1 1"/>', '<path fill="red" d="M1 1" stroke="blue"/>'],
+])
+	test(`colors: ${name}`, () => assert.equal(drawing(content), expected))

@@ -1,11 +1,11 @@
 import { defineMeekoModule } from '@meekojs/meeko/framework'
-import { normalize } from 'node:path'
+import { normalize, resolve } from 'node:path'
 
 import type { IconSources } from './collections'
 import type { IconData } from './index'
 import type { IconModuleOptions } from './options'
 
-import { installedCollections, loadLocalIcons, loadSources, resolveIcon } from './collections'
+import { defaultLocalFolder, installedCollections, loadLocalSources, loadSources, resolveIcon } from './collections'
 import { iconDeclarations } from './declarations'
 import { resolveOptions } from './options'
 import { position, transformIconTags } from './transform'
@@ -21,6 +21,22 @@ declare module '@meekojs/meeko/framework' {
 
 const registryId = 'virtual:meeko-icon'
 const resolvedRegistry = '\0meeko-icon:registry'
+
+/** The icons of `icon.include`, by name, for the registry of dynamic names. */
+function includedIcons(sources: IconSources, include: readonly string[]): Record<string, IconData> {
+	const icons: Record<string, IconData> = {}
+	for (const entry of include) {
+		const [prefix, name] = entry.split(':') as [string, string]
+		if (name !== '*') icons[entry] = resolveIcon(sources, entry)
+		else if (prefix === 'local') Object.assign(icons, Object.fromEntries(sources.locals))
+		else {
+			const collection = sources.collections.get(prefix)
+			if (!collection) throw new Error(`icon: icon.include names "${entry}", but "${prefix}" is not in icon.collections`)
+			for (const icon of collection.names) icons[`${prefix}:${icon}`] = resolveIcon(sources, `${prefix}:${icon}`)
+		}
+	}
+	return icons
+}
 
 /**
  * Módulo de iconos de Iconify para Meeko. Registra `<UIIcon>` (o `icon.componentName`), resuelve al compilar cada nombre
@@ -45,27 +61,16 @@ export default defineMeekoModule<IconModuleOptions>({
 	setup(options, meeko) {
 		const resolved = resolveOptions(options)
 		const root = meeko.rootDir
-		const sources = loadSources(root, resolved)
+		// In dev a file that is half written or badly named only leaves its own icon out.
+		const sources = loadSources(root, resolved, meeko.dev ? (error) => meeko.warn(error.message) : undefined)
 		for (const [file, contents] of iconDeclarations(sources, installedCollections(root))) meeko.addTypeTemplate(file, contents)
 
-		// In dev the local folder is read again on each transform: a new or edited SVG needs no restart.
-		const current = (): IconSources => {
-			if (!meeko.dev || !sources.localDirectory) return sources
-			const local = loadLocalIcons(root, sources.localDirectory)
-			return { ...sources, localFiles: local.files, locals: local.icons }
-		}
+		// A new, edited or deleted SVG runs this setup again, which types its name and reloads the page.
+		if (resolved.local !== false) meeko.addWatchFile(resolve(root, resolved.local ?? defaultLocalFolder))
 
-		const registry = new Map<string, IconData>()
-		for (const entry of resolved.include) {
-			const [prefix, name] = entry.split(':') as [string, string]
-			if (name !== '*') registry.set(entry, resolveIcon(sources, entry))
-			else if (prefix === 'local') for (const [local, icon] of sources.locals) registry.set(local, icon)
-			else {
-				const collection = sources.collections.get(prefix)
-				if (!collection) throw new Error(`icon: icon.include names "${entry}", but "${prefix}" is not in icon.collections`)
-				for (const icon of collection.names) registry.set(`${prefix}:${icon}`, resolveIcon(sources, `${prefix}:${icon}`))
-			}
-		}
+		// The Vite plugin of the first setup stays: in dev it reads the local icons again when it needs them.
+		const current = (): IconSources => (meeko.dev ? { ...sources, ...loadLocalSources(root, resolved, () => {}) } : sources)
+		includedIcons(sources, resolved.include)
 
 		meeko.addComponentsDir(new URL('./app/components', import.meta.url), { prefix: 'UI', ...(resolved.componentName === 'UIIcon' ? {} : { rename: { Icon: resolved.componentName } }) })
 		meeko.addStylesheet(new URL('../src/app/styles/icon.css', import.meta.url))
@@ -77,11 +82,10 @@ export default defineMeekoModule<IconModuleOptions>({
 			load(this: { addWatchFile(file: string): void }, id: string) {
 				if (id !== resolvedRegistry) return undefined
 				const state = current()
-				const icons: Record<string, IconData> = {}
-				for (const [name, icon] of registry) {
+				const icons = includedIcons(state, resolved.include)
+				for (const name of Object.keys(icons)) {
 					const file = state.localFiles.get(name)
 					if (file) this.addWatchFile(file)
-					icons[name] = state.locals.get(name) ?? icon
 				}
 				return `export const icons = ${JSON.stringify(icons)};\nexport const size = ${JSON.stringify(resolved.size)};\nexport const dev = ${JSON.stringify(meeko.dev)};\n`
 			},
@@ -90,10 +94,10 @@ export default defineMeekoModule<IconModuleOptions>({
 				order: 'pre',
 				handler(this: { addWatchFile(file: string): void }, code: string, id: string) {
 					if (!id.endsWith('.meeko')) return undefined
-					const state = current()
+					let locals: IconSources | undefined
 					let result
 					try {
-						result = transformIconTags(code, (name) => resolveIcon(state, name), resolved.componentName)
+						result = transformIconTags(code, (name) => resolveIcon(name.startsWith('local:') ? (locals ??= current()) : sources, name), resolved.componentName)
 					} catch (error) {
 						const offset = (error as Error & { offset?: number }).offset
 						const at = offset === undefined ? '' : `:${position(code, offset).line}:${position(code, offset).column}`
@@ -101,7 +105,7 @@ export default defineMeekoModule<IconModuleOptions>({
 					}
 					if (!result) return undefined
 					for (const name of result.names) {
-						const file = state.localFiles.get(name)
+						const file = locals?.localFiles.get(name)
 						if (file) this.addWatchFile(file)
 					}
 					// Only the inserted attributes move code, within their lines.

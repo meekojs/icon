@@ -5,8 +5,9 @@ import type { IconData } from './index'
  * clipping elements with their geometric and presentation attributes, and drops everything that
  * can run code, load a resource or style the page: `<script>`, `<style>`, `<foreignObject>`,
  * `<image>`, `<a>`, animations, `on*` handlers, `style`, `class` and any reference outside the
- * icon (`href` and `url(...)` only point at `#id`). Monochrome icons are normalized to
- * `currentColor`, so they take the color of the text.
+ * icon (`href` and `url(...)` only point at `#id`). The presentation properties of `style` and of
+ * the simple rules of `<style>` become attributes first, so the drawing keeps its look. Monochrome
+ * icons are normalized to `currentColor`, so they take the color of the text.
  */
 
 const elements = new Set([
@@ -107,6 +108,18 @@ const inherited = new Set(['clip-rule', 'color', 'fill', 'fill-opacity', 'fill-r
 /** Paint attributes whose colors decide whether an icon is monochrome. */
 const paints = new Set(['color', 'fill', 'stop-color', 'stroke'])
 
+/** Presentation attributes that `style` and `<style>` can also set. `color` only matters to the page around the icon. */
+const properties = new Set(['clip-path', 'clip-rule', 'display', 'fill', 'fill-opacity', 'fill-rule', 'font-family', 'font-size', 'font-style', 'font-weight', 'letter-spacing', 'mask', 'opacity', 'paint-order', 'stop-color', 'stop-opacity', 'stroke', 'stroke-dasharray', 'stroke-dashoffset', 'stroke-linecap', 'stroke-linejoin', 'stroke-miterlimit', 'stroke-opacity', 'stroke-width', 'text-anchor', 'vector-effect', 'visibility'])
+
+/** Elements that paint their inside in black when nothing sets their `fill`. */
+const filled = new Set(['circle', 'ellipse', 'path', 'polygon', 'polyline', 'rect', 'text'])
+
+/** Elements whose colors are never seen: a mask uses their luminance and a clip path only their shape. */
+const unpainted = new Set(['clipPath', 'mask'])
+
+/** CSS functions that cannot load anything. `url(#id)` is checked apart. */
+const functions = new Set(['calc', 'circle', 'color', 'color-mix', 'ellipse', 'hsl', 'hsla', 'hwb', 'inset', 'lab', 'lch', 'matrix', 'oklab', 'oklch', 'path', 'polygon', 'rgb', 'rgba', 'rotate', 'scale', 'skewx', 'skewy', 'translate'])
+
 /** Elements dropped with all their content. */
 const dropped = new Set(['a', 'animate', 'animateMotion', 'animateTransform', 'audio', 'desc', 'discard', 'feImage', 'filter', 'foreignObject', 'iframe', 'image', 'metadata', 'script', 'set', 'style', 'title', 'video'])
 
@@ -143,7 +156,7 @@ function escapeAttribute(value: string): string {
 	return escapeText(value).replaceAll('"', '&quot;')
 }
 
-/** Parses the markup of an SVG file into a tree; comments, CDATA and processing instructions are dropped. */
+/** Parses the markup of an SVG file into a tree; comments and processing instructions are dropped, and CDATA is text. */
 function parse(source: string, file: string): Element {
 	const root: Element = { attributes: new Map(), children: [], name: '#root' }
 	const stack: Element[] = [root]
@@ -162,6 +175,7 @@ function parse(source: string, file: string): Element {
 		if (source.startsWith('<![CDATA[', open)) {
 			const end = source.indexOf(']]>', open)
 			if (end < 0) invalid(file, 'unclosed CDATA section')
+			stack.at(-1)!.children.push(source.slice(open + '<![CDATA['.length, end))
 			index = end + 3
 			continue
 		}
@@ -207,13 +221,71 @@ function parse(source: string, file: string): Element {
 	return root
 }
 
+/** The presentation properties of a CSS declaration block. */
+function declarations(css: string): Array<readonly [string, string]> {
+	return css.split(';').flatMap((declaration) => {
+		const colon = declaration.indexOf(':')
+		const name = declaration.slice(0, colon).trim().toLowerCase()
+		const value = declaration
+			.slice(colon + 1)
+			.replace(/!\s*important\s*$/i, '')
+			.trim()
+		return colon > 0 && value && properties.has(name) ? [[name, value] as const] : []
+	})
+}
+
+interface StyleRule {
+	readonly declarations: ReadonlyArray<readonly [string, string]>
+	readonly selector: string
+}
+
+/** The rules of the `<style>` elements with a simple selector (`path`, `.a`, `#a`), from least to most specific. */
+function styleRules(nodes: readonly Node[]): StyleRule[] {
+	const rules: StyleRule[] = []
+	const collect = (children: readonly Node[]): void => {
+		for (const node of children) {
+			if (typeof node === 'string') continue
+			if (node.name !== 'style') {
+				collect(node.children)
+				continue
+			}
+			const css = node.children
+				.filter((child) => typeof child === 'string')
+				.join('')
+				.replace(/\/\*[\s\S]*?\*\//g, '')
+				// An at-rule, such as a dark theme in @media, does not always apply.
+				.replace(/@[^{};]*(?:;|\{(?:[^{}]*\{[^{}]*\})*[^{}]*\})/g, '')
+			for (const [, selectors, block] of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+				for (const selector of selectors!.split(',')) if (/^\s*[.#]?[\w-]+\s*$/.test(selector)) rules.push({ declarations: declarations(block!), selector: selector.trim() })
+			}
+		}
+	}
+	collect(nodes)
+	const specificity = ({ selector }: StyleRule): number => (selector.startsWith('#') ? 2 : selector.startsWith('.') ? 1 : 0)
+	return rules.sort((a, b) => specificity(a) - specificity(b))
+}
+
+/** Writes the properties of `<style>` and `style` as attributes, which they override in CSS too. */
+function applyStyles(element: Element, rules: readonly StyleRule[]): void {
+	const classes = new Set(element.attributes.get('class')?.split(/\s+/))
+	const id = element.attributes.get('id')
+	for (const { declarations: block, selector } of rules) {
+		const matches = selector.startsWith('.') ? classes.has(selector.slice(1)) : selector.startsWith('#') ? selector.slice(1) === id : selector === element.name
+		if (matches) for (const [name, value] of block) element.attributes.set(name, value)
+	}
+	for (const [name, value] of declarations(element.attributes.get('style') ?? '')) element.attributes.set(name, value)
+	for (const child of element.children) if (typeof child !== 'string') applyStyles(child, rules)
+}
+
 /** Whether an attribute value refers only to the icon itself. */
 function safeValue(name: string, value: string): boolean {
 	const lower = value.toLowerCase().replace(/\s+/g, '')
-	if (/javascript:|vbscript:|data:|expression\(|@import|[<>]/.test(lower)) return false
+	// A backslash can write any CSS name, `url` included, in a way the checks below do not see.
+	if (/javascript:|vbscript:|data:|@import|[<>\\]/.test(lower)) return false
 	if (name === 'href' || name === 'xlink:href') return /^#[\w:.-]+$/.test(value.trim())
-	for (const reference of lower.matchAll(/url\(([^)]*)\)/g)) if (!/^['"]?#[\w:.-]+['"]?$/.test(reference[1]!)) return false
-	return true
+	// Any other function, an unclosed or external `url(` included, may load a resource.
+	const rest = lower.replace(/url\((['"]?)#[\w:.-]+\1\)/g, '')
+	return [...rest.matchAll(/([\w-]*)\(/g)].every((match) => functions.has(match[1]!))
 }
 
 function isColor(value: string): boolean {
@@ -221,12 +293,31 @@ function isColor(value: string): boolean {
 	return !!lower && !['currentcolor', 'inherit', 'none', 'transparent'].includes(lower) && !lower.startsWith('url(')
 }
 
-/** The distinct colors of the paint attributes of a tree. */
-function colors(nodes: readonly Node[], found: Set<string>): Set<string> {
+/** One spelling for the usual ways to write a color: `#000`, `#000000`, `black` and `rgb(0, 0, 0)`. */
+function normalizeColor(value: string): string {
+	const color = value.trim().toLowerCase().replace(/\s+/g, '')
+	if (color === 'black') return '#000000'
+	if (color === 'white') return '#ffffff'
+	if (/^#[\da-f]{3}$/.test(color)) return color.replace(/[\da-f]/g, '$&$&')
+	const rgb = /^rgb\((\d{1,3}),(\d{1,3}),(\d{1,3})\)$/.exec(color)
+	return rgb
+		? `#${rgb
+				.slice(1)
+				.map((channel) => Number(channel).toString(16).padStart(2, '0'))
+				.join('')}`
+		: color
+}
+
+/** The distinct colors that a tree paints, with the black of the shapes that nothing colors. */
+function colors(nodes: readonly Node[], found: Set<string>, inheritedFill?: string, inheritedStroke?: string): Set<string> {
 	for (const node of nodes) {
-		if (typeof node === 'string') continue
-		for (const [name, value] of node.attributes) if (paints.has(name) && isColor(value)) found.add(value.trim().toLowerCase())
-		colors(node.children, found)
+		if (typeof node === 'string' || unpainted.has(node.name) || dropped.has(node.name)) continue
+		const fill = node.attributes.get('fill') ?? inheritedFill
+		const stroke = node.attributes.get('stroke') ?? inheritedStroke
+		for (const [name, value] of node.attributes) if (paints.has(name) && isColor(value)) found.add(normalizeColor(value))
+		// A line drawing that forgets fill="none" is still an icon of one color.
+		if (filled.has(node.name) && fill === undefined && (stroke === undefined || stroke === 'none')) found.add('#000000')
+		colors(node.children, found, fill, stroke)
 	}
 	return found
 }
@@ -245,7 +336,7 @@ function serialize(nodes: readonly Node[], monochrome: boolean): string {
 			const value = monochrome && paints.has(name) && isColor(raw) ? 'currentColor' : raw
 			kept.push(` ${name}="${escapeAttribute(value)}"`)
 		}
-		const children = serialize(node.children, monochrome)
+		const children = serialize(node.children, monochrome && !unpainted.has(node.name))
 		output += children ? `<${node.name}${kept.join('')}>${children}</${node.name}>` : `<${node.name}${kept.join('')}/>`
 	}
 	return output.replace(/>\s+</g, '><').trim()
@@ -269,6 +360,7 @@ export function sanitizeSvg(source: string, file: string): IconData {
 	const svgs = root.children.filter((node): node is Element => typeof node !== 'string')
 	if (svgs.length !== 1 || svgs[0]!.name !== 'svg') invalid(file, 'must contain exactly one <svg> element')
 	const svg = svgs[0]!
+	applyStyles(svg, styleRules(svg.children))
 	let viewBox = svg.attributes
 		.get('viewBox')
 		?.trim()

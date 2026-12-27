@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 
 import { meekoCli as cli } from '../scripts/meeko-package.mjs'
+import { startDevServer } from '../scripts/test-support/dev-server.ts'
 import { createFixture } from '../scripts/test-support/fixture.ts'
 
 const packageRoot = fileURLToPath(new URL('..', import.meta.url))
@@ -14,10 +15,10 @@ const packageRoot = fileURLToPath(new URL('..', import.meta.url))
 /** A consumer project with @meekojs/icon linked and Lucide as a dependency (resolved from this package). */
 async function consumer(context) {
 	const temporary = join(packageRoot, '.meeko', 'tests')
-	const { root, write: put } = await createFixture(context, temporary, 'consumer-', { links: { '@meekojs/icon': packageRoot } })
+	const { root, setStop, write: put } = await createFixture(context, temporary, 'consumer-', { links: { '@meekojs/icon': packageRoot } })
 	const run = (command) => promisify(execFile)(process.execPath, [cli, command, root], { cwd: packageRoot, windowsHide: true, maxBuffer: 1 << 26, env: { ...process.env, NODE_OPTIONS: '--max-old-space-size=8192' } })
 	await put('package.json', JSON.stringify({ type: 'module', private: true, devDependencies: { '@iconify-json/lucide': '*', '@meekojs/icon': '*' } }))
-	return { put, root, run }
+	return { put, root, run, setStop }
 }
 
 const config = (icon, extra = '') => `import { defineMeekoConfig } from '@meekojs/meeko/framework'\n\nexport default defineMeekoConfig({\n\tmodules: ['@meekojs/icon'],\n\ticon: ${icon},${extra}\n})\n`
@@ -114,7 +115,7 @@ const dynamic = signal<'lucide:check' | 'lucide:search'>('lucide:check')
 	// No inline style, no script from the local file, the monochrome local icon in currentColor.
 	const main = /<main[\s\S]*<\/main>/.exec(html)[0]
 	assert.doesNotMatch(main, /style=|<script|onload|#ff0000/)
-	assert.match(main, /<path d="M0 0h20v10z" fill="currentColor"\/>/)
+	assert.match(main, /<path d="M0 0h20v10z" fill="currentColor" opacity="\.5"\/>/)
 	assert.match(main, /<path fill="none" stroke="currentColor"[^>]*d="M4 5h16M4 12h16M4 19h16"/)
 	// The client bundle has the icons used (and those of include), never the rest of the collection.
 	const scripts = (await Promise.all(all.filter((file) => file.endsWith('.js')).map((file) => readFile(file, 'utf8')))).join('\n')
@@ -130,4 +131,33 @@ test('an unknown literal name fails meeko build with its file and position', { t
 	await put('app/pages/index.meeko', '<template>\n\t<p><UIIcon name="lucide:serch" /></p>\n</template>\n')
 	// The type check of meeko build reports it first; the build transform (meeko dev) fails the same way, by position.
 	await assert.rejects(run('build'), /index\.meeko:2:13 TS2820: .*Did you mean '"lucide:search"'\?/)
+})
+
+test('meeko dev picks up new local SVG files and an invalid one only leaves itself out', { timeout: 240_000 }, async (context) => {
+	const { put, root, setStop } = await consumer(context)
+	const svg = (path) => `<svg viewBox="0 0 10 10"><path d="${path}"/></svg>`
+	const page = (name) => `<script lang="ts">\nconst name = signal<string>('${name}')\n</script>\n<template><main><UIIcon bind:name="name.value as 'local:logo'" /></main></template>\n`
+	await put('meeko.config.ts', config(`{ include: ['local:*'] }`))
+	await put('app/icons/logo.svg', svg('M1 1h1'))
+	await put('app/pages/index.meeko', page('local:logo'))
+	const { logs, origin, stop } = await startDevServer({ root, cli })
+	setStop(stop)
+	/** Waits until the page has `expected`: the watcher of `meeko dev` has no event to wait for from here. */
+	const shows = async (expected) => {
+		let html = ''
+		for (const limit = Date.now() + 30_000; Date.now() < limit; await new Promise((done) => setTimeout(done, 200))) {
+			html = await fetch(origin).then((response) => response.text())
+			if (html.includes(expected)) return
+		}
+		assert.fail(`${expected} is not in the page:\n${html}\n${logs()}`)
+	}
+	await shows('d="M1 1h1"')
+	await put('app/icons/Bad Name.svg', svg('M9 9'))
+	await put('app/icons/fresh.svg', svg('M2 2h2'))
+	await put('app/pages/index.meeko', page('local:fresh'))
+	await shows('d="M2 2h2"')
+	assert.match(await readFile(join(root, '.meeko', 'types', 'modules', '%40meekojs%2Ficon', 'names-local.d.ts'), 'utf8'), /"local:fresh": true/)
+	await put('app/icons/fresh.svg', svg('M3 3h3'))
+	await shows('d="M3 3h3"')
+	assert.match(logs(), /Bad Name\.svg: rename it in kebab-case/)
 })

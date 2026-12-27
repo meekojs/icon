@@ -15,6 +15,9 @@ import { sanitizeSvg } from './sanitize'
  * files of the local folder. Everything is read from disk at build time; nothing is fetched.
  */
 
+/** Folder of the local icons when `icon.local` does not name one. */
+export const defaultLocalFolder = 'app/icons'
+
 /** A collection read from its package. */
 export interface Collection {
 	readonly data: IconifyJSON
@@ -66,17 +69,23 @@ export function loadCollection(root: string, prefix: string): Collection {
 	return { data, names, prefix }
 }
 
-/** Makes the ids of an icon body unique to that icon, deterministically: SSR and the browser build agree. */
+/**
+ * Makes the ids of an icon body unique to that icon, deterministically: SSR and the browser build agree.
+ * The new ids have no dashes: in the `begin` and `end` of an animation (`a.end-0.1s`) a dash is a minus sign.
+ */
 export function scopeIds(body: string, scope: string): string {
-	const ids = [...body.matchAll(/\sid="([^"]+)"/g)].map((match) => match[1]!)
-	if (!ids.length) return body
-	const safe = scope.replace(/[^\w-]/g, '-')
-	let result = body
-	for (const id of new Set(ids)) {
-		const escaped = id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-		result = result.replace(new RegExp(`(\\sid="|#)${escaped}(?=["')])`, 'g'), `$1meeko-icon-${safe}-${id}`)
-	}
-	return result
+	const ids = new Set([...body.matchAll(/\sid="([^"]+)"/g)].map((match) => match[1]!))
+	if (!ids.size) return body
+	const prefix = `meeko_icon_${scope.replace(/\W/g, '_')}_`
+	return body
+		.replace(/(\sid="|#)([^"')]+)(?=["')])/g, (match, before: string, id: string) => (ids.has(id) ? `${before}${prefix}${id}` : match))
+		.replace(/(\s(?:begin|end)=")([^"]*)/g, (_match, before: string, times: string) => {
+			const scoped = times.split(';').map((time) => {
+				const start = time.trimStart()
+				return [...ids].some((id) => start.startsWith(`${id}.`)) ? `${prefix}${start}` : time
+			})
+			return `${before}${scoped.join(';')}`
+		})
 }
 
 /** Builds the icon `name` of a collection, or `undefined` if the collection has no such icon. */
@@ -87,9 +96,21 @@ export function collectionIcon(collection: Collection, name: string): IconData |
 	return [svg.attributes.viewBox, scopeIds(svg.body, `${collection.prefix}-${name}`)]
 }
 
-/** Reads and sanitizes the SVG files of the local folder; names are the file names without `.svg`. */
-export function loadLocalIcons(root: string, folder: string): { files: Map<string, string>; icons: Map<string, IconData> } {
-	const directory = resolve(root, folder)
+/** Absolute folder of the local icons: `icon.local`, or `app/icons` if it exists. */
+export function localIconsDirectory(root: string, local: ResolvedIconOptions['local']): string | undefined {
+	if (local === false) return undefined
+	const directory = resolve(root, local ?? defaultLocalFolder)
+	if (existsSync(directory)) return directory
+	if (local === undefined) return undefined
+	throw new Error(`icon: icon.local names a folder that does not exist: ${directory}`)
+}
+
+/**
+ * Reads and sanitizes the SVG files of the local folder; names are the file names without `.svg`.
+ *
+ * @param onInvalid Receives the error of each file that cannot be used, which is then left out. Without it, the first one is thrown.
+ */
+export function loadLocalIcons(root: string, directory: string, onInvalid?: (error: Error) => void): { files: Map<string, string>; icons: Map<string, IconData> } {
 	const files = new Map<string, string>()
 	const icons = new Map<string, IconData>()
 	const inside = relative(realpathSync(root), realpathSync(directory))
@@ -99,22 +120,32 @@ export function loadLocalIcons(root: string, folder: string): { files: Map<strin
 		const file = join(directory, entry)
 		if (!statSync(file).isFile()) continue
 		const name = basename(entry, extname(entry))
-		if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(name)) throw new Error(`icon: ${file}: rename it in kebab-case (letters, digits and dashes) to use it as local:<name>`)
-		const [viewBox, body] = sanitizeSvg(readFileSync(file, 'utf8'), file)
-		icons.set(`local:${name}`, [viewBox, scopeIds(body, `local-${name}`)])
-		files.set(`local:${name}`, file)
+		try {
+			if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(name)) throw new Error(`icon: ${file}: rename it in kebab-case (letters, digits and dashes) to use it as local:<name>`)
+			const [viewBox, body] = sanitizeSvg(readFileSync(file, 'utf8'), file)
+			icons.set(`local:${name}`, [viewBox, scopeIds(body, `local-${name}`)])
+			files.set(`local:${name}`, file)
+		} catch (error) {
+			if (!onInvalid) throw error
+			onInvalid(error as Error)
+		}
 	}
 	return { files, icons }
 }
 
-/** Loads every source of icons that the options name. */
-export function loadSources(root: string, options: ResolvedIconOptions): IconSources {
+/** Loads every source of icons that the options name; `onInvalid` is that of {@link loadLocalIcons}. */
+export function loadSources(root: string, options: ResolvedIconOptions, onInvalid?: (error: Error) => void): IconSources {
 	const collections = new Map<string, Collection>()
 	for (const prefix of options.collections) collections.set(prefix, loadCollection(root, prefix))
-	const folder = options.local === undefined ? (existsSync(join(root, 'app', 'icons')) ? 'app/icons' : undefined) : options.local || undefined
-	if (folder !== undefined && !existsSync(resolve(root, folder))) throw new Error(`icon: icon.local names a folder that does not exist: ${resolve(root, folder)}`)
-	const local = folder === undefined ? { files: new Map<string, string>(), icons: new Map<string, IconData>() } : loadLocalIcons(root, folder)
-	return { collections, localDirectory: folder === undefined ? undefined : resolve(root, folder), localFiles: local.files, locals: local.icons }
+	return { collections, ...loadLocalSources(root, options, onInvalid) }
+}
+
+/** The part of the sources that changes while `meeko dev` runs: the local icons. */
+export function loadLocalSources(root: string, options: ResolvedIconOptions, onInvalid?: (error: Error) => void): Omit<IconSources, 'collections'> {
+	const localDirectory = localIconsDirectory(root, options.local)
+	if (localDirectory === undefined) return { localDirectory, localFiles: new Map(), locals: new Map() }
+	const { files, icons } = loadLocalIcons(root, localDirectory, onInvalid)
+	return { localDirectory, localFiles: files, locals: icons }
 }
 
 /** The closest names to `name`, for the error of an unknown icon. */

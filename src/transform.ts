@@ -28,14 +28,14 @@ function skippedRanges(source: string): Array<readonly [number, number]> {
 function readTag(source: string, start: number, tag: string): { attributes: Attribute[]; end: number } | undefined {
 	let cursor = start + 1 + tag.length
 	const attributes: Attribute[] = []
-	const pattern = /\s*([^\s"'<>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'))?/y
+	const pattern = /\s*([^\s"'<>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+?)(?=\s|\/?>)))?/y
 	for (;;) {
 		const close = /^\s*\/?>/.exec(source.slice(cursor, cursor + 64))
 		if (close) return { attributes, end: cursor + close[0].length }
 		pattern.lastIndex = cursor
 		const match = pattern.exec(source)
 		if (!match || match[0].length === 0) return undefined
-		attributes.push({ name: match[1]!, value: match[2] ?? match[3] })
+		attributes.push({ name: match[1]!, value: match[2] ?? match[3] ?? match[4] })
 		cursor = pattern.lastIndex
 	}
 }
@@ -52,7 +52,7 @@ function resolvedExpression(icons: ReadonlyMap<string, IconData>): string {
 
 /** Icon names written as string literals in a `bind:name` expression. */
 export function literalNames(expression: string): string[] {
-	return [...expression.matchAll(/(['`])([a-z0-9]+(?:-[a-z0-9]+)*:[a-z0-9]+(?:[-_][a-z0-9]+)*)\1/g)].map((match) => match[2]!)
+	return [...expression.matchAll(/(['"`])([a-z0-9]+(?:-[a-z0-9]+)*:[a-z0-9]+(?:[-_][a-z0-9]+)*)\1/g)].map((match) => match[2]!)
 }
 
 /**
