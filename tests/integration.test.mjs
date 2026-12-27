@@ -85,6 +85,8 @@ const dynamic = signal<'lucide:check' | 'lucide:search'>('lucide:check')
 		<UIIcon bind:name="open.value ? 'lucide:x' : 'lucide:menu'" />
 		<UIIcon bind:name="dynamic.value" />
 		<UIIcon name="local:logo" />
+		<UIIcon name="lucide:trash-2" />
+		<UIIcon name="lucide:check" />
 	</main>
 </template>
 `,
@@ -97,7 +99,7 @@ const dynamic = signal<'lucide:check' | 'lucide:search'>('lucide:check')
 		'utf8',
 	)
 	const svgs = html.match(/<svg\b[^>]*>/g)
-	assert.equal(svgs.length, 5, html)
+	assert.equal(svgs.length, 7, html)
 	const search = svgs.find((tag) => tag.includes('data-icon="lucide:search"'))
 	for (const attribute of ['aria-hidden="true"', 'focusable="false"', 'fill="currentColor"', 'width="1em"', 'height="1em"', 'class="meeko-icon"']) assert.ok(search.includes(attribute), `${attribute} in ${search}`)
 	assert.match(search, /viewBox="0 0 24 24"/)
@@ -121,6 +123,8 @@ const dynamic = signal<'lucide:check' | 'lucide:search'>('lucide:check')
 	const scripts = (await Promise.all(all.filter((file) => file.endsWith('.js')).map((file) => readFile(file, 'utf8')))).join('\n')
 	for (const used of ['lucide:search', 'lucide:trash-2', 'lucide:x', 'lucide:menu', 'lucide:check', 'local:logo']) assert.ok(scripts.includes(used), used)
 	for (const unused of ['lucide:zap', 'lucide:house', 'lucide:a-arrow-down']) assert.ok(!scripts.includes(unused), unused)
+	// One copy of each drawing, however many times the page uses it and also if icon.include has it.
+	for (const drawing of ['M10 11v6m4-6v6m5-11v14', 'M20 6L9 17l-5-5']) assert.equal(scripts.split(drawing).length - 1, 1, drawing)
 	assert.doesNotMatch(scripts, /api\.iconify\.design|fetch\(['"`]https/)
 	assert.ok(scripts.length < 200_000, `client JavaScript is ${scripts.length} bytes`)
 })

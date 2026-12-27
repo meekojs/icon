@@ -7,6 +7,7 @@
 - **El saneado sólo admite funciones CSS conocidas** en los atributos de un SVG propio, además de las referencias internas `url(#id)`.
 - **`meeko dev` recoge los SVG nuevos sin reiniciar**, en `include: ['local:*']` y en los tipos. Un archivo no válido da un aviso y sólo se descarta él; `meeko build` y `meeko check` siguen fallando.
 - `name=lucide:x` sin comillas y las comillas dobles dentro de `bind:name='…'` también se resuelven al compilar.
+- **El JavaScript lleva una copia de cada icono por componente**, no una por cada uso y función de dibujo. Lo que ya está en `icon.include` no se repite ([#967](https://github.com/meekojs/meeko/issues/967)).
 
 ## 2.7.1 — 2026-12-23
 

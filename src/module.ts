@@ -8,7 +8,7 @@ import type { IconModuleOptions } from './options'
 import { defaultLocalFolder, installedCollections, loadLocalSources, loadSources, resolveIcon } from './collections'
 import { iconDeclarations } from './declarations'
 import { resolveOptions } from './options'
-import { position, transformIconTags } from './transform'
+import { iconModule, iconModuleNames, iconModulePrefix, position, transformIconTags } from './transform'
 
 export type { IconModuleOptions } from './options'
 
@@ -21,6 +21,20 @@ declare module '@meekojs/meeko/framework' {
 
 const registryId = 'virtual:meeko-icon'
 const resolvedRegistry = '\0meeko-icon:registry'
+const resolvedIconPrefix = '\0meeko-icon:icons/'
+
+/** What this module uses of the context of a Vite `load` hook. */
+interface LoadContext {
+	addWatchFile(file: string): void
+}
+
+/** Loads the module again when the file of one of its local icons changes. */
+function watchIcons(context: LoadContext, sources: IconSources, names: readonly string[]): void {
+	for (const name of names) {
+		const file = sources.localFiles.get(name)
+		if (file) context.addWatchFile(file)
+	}
+}
 
 /** The icons of `icon.include`, by name, for the registry of dynamic names. */
 function includedIcons(sources: IconSources, include: readonly string[]): Record<string, IconData> {
@@ -70,7 +84,7 @@ export default defineMeekoModule<IconModuleOptions>({
 
 		// The Vite plugin of the first setup stays: in dev it reads the local icons again when it needs them.
 		const current = (): IconSources => (meeko.dev ? { ...sources, ...loadLocalSources(root, resolved, () => {}) } : sources)
-		includedIcons(sources, resolved.include)
+		const included = includedIcons(sources, resolved.include)
 
 		meeko.addComponentsDir(new URL('./app/components', import.meta.url), { prefix: 'UI', ...(resolved.componentName === 'UIIcon' ? {} : { rename: { Icon: resolved.componentName } }) })
 		meeko.addStylesheet(new URL('../src/app/styles/icon.css', import.meta.url))
@@ -78,38 +92,42 @@ export default defineMeekoModule<IconModuleOptions>({
 			name: 'meeko-icon',
 			resolveId(id: string) {
 				if (id === registryId) return resolvedRegistry
+				if (id.startsWith(iconModulePrefix)) return `${resolvedIconPrefix}${id.slice(iconModulePrefix.length)}`
 			},
-			load(this: { addWatchFile(file: string): void }, id: string) {
+			load(this: LoadContext, id: string) {
+				if (id.startsWith(resolvedIconPrefix)) {
+					const state = current()
+					const names = iconModuleNames(id.slice(resolvedIconPrefix.length))
+					watchIcons(this, state, names)
+					return iconModule(names, (name) => resolveIcon(state, name))
+				}
 				if (id !== resolvedRegistry) return undefined
 				const state = current()
 				const icons = includedIcons(state, resolved.include)
-				for (const name of Object.keys(icons)) {
-					const file = state.localFiles.get(name)
-					if (file) this.addWatchFile(file)
-				}
+				watchIcons(this, state, Object.keys(icons))
 				return `export const icons = ${JSON.stringify(icons)};\nexport const size = ${JSON.stringify(resolved.size)};\nexport const dev = ${JSON.stringify(meeko.dev)};\n`
 			},
 			// `order: 'pre'` runs before Meeko compiles the component: this hook sees the template source.
 			transform: {
 				order: 'pre',
-				handler(this: { addWatchFile(file: string): void }, code: string, id: string) {
+				handler(code: string, id: string) {
 					if (!id.endsWith('.meeko')) return undefined
 					let locals: IconSources | undefined
+					// The registry already has the icons of icon.include; the others go in the module of the component.
+					const needsModule = (name: string): boolean => {
+						resolveIcon(name.startsWith('local:') ? (locals ??= current()) : sources, name)
+						return !Object.hasOwn(included, name)
+					}
 					let result
 					try {
-						result = transformIconTags(code, (name) => resolveIcon(name.startsWith('local:') ? (locals ??= current()) : sources, name), resolved.componentName)
+						result = transformIconTags(code, needsModule, resolved.componentName)
 					} catch (error) {
 						const offset = (error as Error & { offset?: number }).offset
 						const at = offset === undefined ? '' : `:${position(code, offset).line}:${position(code, offset).column}`
 						throw new Error(`${normalize(id)}${at}: ${(error as Error).message}`, { cause: error })
 					}
-					if (!result) return undefined
-					for (const name of result.names) {
-						const file = locals?.localFiles.get(name)
-						if (file) this.addWatchFile(file)
-					}
-					// Only the inserted attributes move code, within their lines.
-					return { code: result.code, map: null }
+					// Only the inserted text moves code, within its lines.
+					return result && { code: result.code, map: null }
 				},
 			},
 		})
