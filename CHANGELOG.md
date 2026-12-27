@@ -8,6 +8,8 @@
 - **`meeko dev` recoge los SVG nuevos sin reiniciar**, en `include: ['local:*']` y en los tipos. Un archivo no válido da un aviso y sólo se descarta él; `meeko build` y `meeko check` siguen fallando.
 - `name=lucide:x` sin comillas y las comillas dobles dentro de `bind:name='…'` también se resuelven al compilar.
 - **El JavaScript lleva una copia de cada icono por componente**, no una por cada uso y función de dibujo. Lo que ya está en `icon.include` no se repite ([#967](https://github.com/meekojs/meeko/issues/967)).
+- **Los estilos de la aplicación pueden cambiar los del icono desde una capa.** `.meeko-icon` va en `@layer base`, así que ganan una regla en `components`, una utilidad como `hidden` o una sin capa ([#968](https://github.com/meekojs/meeko/issues/968)).
+- **Un botón ocupado (`aria-busy`) sólo esconde sus iconos si es de `@meekojs/ui`**, que pinta el indicador de carga en su lugar. Los demás los conservan.
 
 ## 2.7.1 — 2026-12-23
 

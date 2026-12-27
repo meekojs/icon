@@ -64,5 +64,18 @@
 				size="24px"
 			/>
 		</p>
+		<p>
+			<UIIcon
+				name="lucide:star"
+				class="fixture-hidden"
+			/>
+			<button
+				type="button"
+				aria-label="Refresh"
+				aria-busy="true"
+			>
+				<UIIcon name="lucide:refresh-cw" />
+			</button>
+		</p>
 	</main>
 </template>

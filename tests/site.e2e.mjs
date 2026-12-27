@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { cp, mkdir } from 'node:fs/promises'
+import { cp, mkdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
@@ -34,6 +34,7 @@ function icons(page) {
 			const paint = shape ? globalThis.getComputedStyle(shape) : undefined
 			return {
 				name: svg.dataset.icon,
+				hiddenByApp: svg.classList.contains('fixture-hidden'),
 				width: box.width,
 				height: box.height,
 				color: globalThis.getComputedStyle(svg).color,
@@ -86,7 +87,7 @@ test('UIIcon in an application: visible in light and dark, accessible label, cli
 		await page.evaluate(() => Promise.all(globalThis.document.getAnimations().map((animation) => animation.finished.catch(() => {}))))
 		const painted = await icons(page)
 		assert.ok(painted.length >= 8, JSON.stringify(painted))
-		for (const icon of painted) {
+		for (const icon of painted.filter(({ hiddenByApp }) => !hiddenByApp)) {
 			assert.ok(icon.width > 0 && icon.height > 0, `${icon.name} is visible in ${theme}`)
 			assert.equal(icon.paint, icon.color, `${icon.name} paints with currentColor in ${theme}`)
 			assert.equal(icon.style, false)
@@ -141,4 +142,43 @@ test('UIIcon gives way to the spinner of a busy UIButton, in an icon-only button
 	const busy = await paint()
 	assert.equal(busy.icon, 'none')
 	assert.notEqual(busy.spinner, 'none')
+})
+
+test('a layered rule of the application hides an icon, and a busy button without a spinner keeps its own', { timeout: 120_000 }, async (context) => {
+	const { browser, origin } = await startSite(context)
+	const page = await browser.newPage()
+	await page.goto(`${origin}/icons`, { waitUntil: 'networkidle' })
+	const display = (selector) => page.locator(selector).evaluate((element) => globalThis.getComputedStyle(element).display)
+	assert.equal(await display('.fixture-hidden'), 'none')
+	assert.equal(await display('button[aria-label="Refresh"] > svg'), 'inline-block')
+})
+
+test('the icon stays above the resets and under the application, whatever sheet comes first', { timeout: 60_000 }, async (context) => {
+	const browser = await chromium.launch(process.env.MEEKO_CHROME_PATH ? { executablePath: process.env.MEEKO_CHROME_PATH } : {})
+	context.after(() => browser.close())
+	const page = await browser.newPage()
+	const icon = await readFile(join(packageRoot, 'src/app/styles/icon.css'), 'utf8')
+	const preflight = await readFile(join(packageRoot, 'node_modules/tailwindcss/preflight.css'), 'utf8')
+	const reset = 'svg { display: block; vertical-align: middle }'
+	const sheets = {
+		tailwind: `@layer theme, base, components, utilities; @layer base { ${preflight} }`,
+		// The order that @meekojs/ui 3 declares in its layers.css.
+		ui: `@layer ui-reset, theme, base, ui, components, utilities; @layer ui-reset { ${reset} }`,
+		'own reset': `@layer reset, base, components; @layer reset { ${reset} }`,
+	}
+	const app = '@layer components { .app { display: none } }'
+	for (const [name, sheet] of Object.entries(sheets)) {
+		for (const order of [
+			[icon, sheet, app],
+			[sheet, icon, app],
+		]) {
+			await page.setContent(`${order.map((css) => `<style>${css}</style>`).join('')}<svg class="meeko-icon"></svg><svg class="meeko-icon app"></svg><button class="ui-button" aria-busy="true"><svg class="meeko-icon"></svg></button>`)
+			const [plain, hidden, busy] = await page.locator('svg').evaluateAll((icons) => icons.map((element) => globalThis.getComputedStyle(element)).map(({ display, verticalAlign }) => ({ display, verticalAlign })))
+			const label = `${name}, ${order[0] === icon ? 'icon first' : 'icon after'}`
+			assert.equal(plain.display, 'inline-block', label)
+			assert.notEqual(plain.verticalAlign, 'middle', label)
+			assert.equal(hidden.display, 'none', label)
+			assert.equal(busy.display, 'none', `${label}, busy button of @meekojs/ui 3`)
+		}
+	}
 })
