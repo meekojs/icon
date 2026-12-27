@@ -1,6 +1,6 @@
 # Cambios de Meeko Icon
 
-## Sin publicar
+## 2.8.0 — 2026-12-27
 
 - **Las animaciones encadenadas ya no se paran.** Los iconos con `begin="a.end"`, como 24 de los 46 de `svg-spinners`, siguen a sus `id`, que ahora llevan el prefijo `meeko_icon_` ([#970](https://github.com/meekojs/meeko/issues/970)).
 - **Los SVG propios conservan sus colores.** El negro implícito cuenta como color y se conserva en un dibujo de varios; las máscaras y los `clipPath` no cuentan, y un mismo color escrito de varias formas es uno solo. Las propiedades de `style` y de las reglas de `<style>` pasan a ser atributos en lugar de perderse, y un aviso nombra las reglas que no se pueden aplicar, como las de `@media`.
