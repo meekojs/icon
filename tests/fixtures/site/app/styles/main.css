@@ -1,2 +1,8 @@
 @import 'tailwindcss';
 @import '@meekojs/ui';
+
+@layer components {
+	.fixture-hidden {
+		display: none;
+	}
+}

@@ -1,12 +1,25 @@
-/* @meekojs/icon: the icon sits on the text baseline like a glyph and never shrinks in a flex row. */
-.meeko-icon {
-	display: inline-block;
-	flex-shrink: 0;
-	vertical-align: -0.125em;
-}
+/*
+ * @meekojs/icon: the icon sits on the text baseline like a glyph and never shrinks in a flex row.
+ *
+ * It goes in `base`, so a rule of the app wins, in `components`, in `utilities` or without a layer. A layer of our
+ * own would not do: this sheet comes before that of the app, and it would stay under the reset of Tailwind, which
+ * makes every <svg> a block. A layer takes the position of its first mention, so the first line keeps the usual
+ * resets, and that of @meekojs/ui, under `base` whatever the order of the modules is.
+ */
+@layer reset, ui-reset, theme, base;
 
-/* A busy button or link (aria-busy, as <UIButton loading>) shows its spinner in place of the icon. This sheet
-   has no layer, so a layered rule (the utilities of @meekojs/ui) cannot hide the icon; :where keeps it easy to override. */
-:where(button, a)[aria-busy='true'] > .meeko-icon {
-	display: none;
+@layer base {
+	.meeko-icon {
+		display: inline-block;
+		flex-shrink: 0;
+		vertical-align: -0.125em;
+	}
+
+	/*
+	 * The spinner of a busy button of @meekojs/ui (version 3, and 2) takes the place of the icon. Any other button
+	 * keeps its icons: only who paints a spinner knows that it does.
+	 */
+	:where(.ui-button, button.meeko-ui-component, a.meeko-ui-component)[aria-busy='true'] > .meeko-icon {
+		display: none;
+	}
 }
