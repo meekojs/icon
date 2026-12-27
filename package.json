@@ -1,6 +1,6 @@
 {
 	"name": "@meekojs/icon",
-	"version": "2.7.1",
+	"version": "2.8.0",
 	"description": "Typed Iconify icons for Meeko, resolved at build time.",
 	"keywords": [
 		"meeko",
@@ -62,7 +62,7 @@
 		"@meekojs/eslint-plugin": "^1.16.0",
 		"@meekojs/meeko": "^2.7.0",
 		"@meekojs/prettier-plugin": "^1.16.0",
-		"@meekojs/ui": "^2.7.0",
+		"@meekojs/ui": "^3.0.1",
 		"@types/node": "^24.19.2",
 		"@typescript/typescript6": "6.0.2",
 		"esbuild": "0.28.2",
