@@ -3,7 +3,7 @@ import type { IconifyJSON } from '@iconify/types'
 import { getIconData, iconToSVG } from '@iconify/utils'
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { basename, extname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { extname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 
 import type { IconData } from './index'
 import type { ResolvedIconOptions } from './options'
@@ -53,13 +53,19 @@ export function installedCollections(root: string): string[] {
 	return [...names].sort()
 }
 
-/** Reads `@iconify-json/<prefix>` as the project resolves it; a missing package is a clear error. */
-export function loadCollection(root: string, prefix: string): Collection {
-	const require = createRequire(join(root, 'package.json'))
-	let file: string
+/** The file of `@iconify-json/<prefix>` as the project resolves it, or `undefined` if it is not installed. */
+function collectionFile(root: string, prefix: string): string | undefined {
 	try {
-		file = require.resolve(`@iconify-json/${prefix}/icons.json`)
+		return createRequire(join(root, 'package.json')).resolve(`@iconify-json/${prefix}/icons.json`)
 	} catch {
+		return undefined
+	}
+}
+
+/** Reads `@iconify-json/<prefix>`; a missing package is a clear error. */
+export function loadCollection(root: string, prefix: string): Collection {
+	const file = collectionFile(root, prefix)
+	if (!file) {
 		throw new Error(`icon: the collection "${prefix}" of icon.collections is not installed in ${root}. Install it with: pnpm add -D @iconify-json/${prefix}`)
 	}
 	const data = JSON.parse(readFileSync(file, 'utf8')) as IconifyJSON
@@ -96,11 +102,11 @@ export function collectionIcon(collection: Collection, name: string): IconData |
 	return [svg.attributes.viewBox, scopeIds(svg.body, `${collection.prefix}-${name}`)]
 }
 
-/** Receives the problems of the local SVG files. */
-export interface LocalIconReport {
-	/** The error of a file that cannot be used, which is then left out. Without it, the first one is thrown. */
+/** Receives the problems of the sources. */
+export interface IconReport {
+	/** The error of a local SVG file that cannot be used, which is then left out. Without it, the first one is thrown. */
 	readonly onInvalid?: ((error: Error) => void) | undefined
-	/** A part of a file that is ignored. */
+	/** Something that is ignored: a part of a local SVG file, or a declared collection that is not installed. */
 	readonly onWarning?: ((message: string) => void) | undefined
 }
 
@@ -113,23 +119,33 @@ export function localIconsDirectory(root: string, local: ResolvedIconOptions['lo
 	throw new Error(`icon: icon.local names a folder that does not exist: ${directory}`)
 }
 
+/** The files of a folder and its subfolders. A link to a folder is not followed: it could leave the project or never end. */
+function filesOf(directory: string): string[] {
+	return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
+		const path = join(directory, entry.name)
+		return entry.isDirectory() ? filesOf(path) : [path]
+	})
+}
+
 /**
- * Reads and sanitizes the SVG files of the local folder; names are the file names without `.svg`.
+ * Reads and sanitizes the SVG files of the local folder and its subfolders. The name of an icon is its path
+ * without `.svg`, joined by dashes: `brands/x.svg` is `local:brands-x`.
  *
  * @param report What to do with the problems of the files.
  */
-export function loadLocalIcons(root: string, directory: string, report: LocalIconReport = {}): { files: Map<string, string>; icons: Map<string, IconData> } {
+export function loadLocalIcons(root: string, directory: string, report: IconReport = {}): { files: Map<string, string>; icons: Map<string, IconData> } {
 	const files = new Map<string, string>()
 	const icons = new Map<string, IconData>()
 	const inside = relative(realpathSync(root), realpathSync(directory))
 	if (isAbsolute(inside) || inside === '..' || inside.startsWith(`..${sep}`)) throw new Error(`icon: icon.local leaves the project: ${directory}`)
-	for (const entry of readdirSync(directory).sort()) {
-		if (extname(entry).toLowerCase() !== '.svg') continue
-		const file = join(directory, entry)
-		if (!statSync(file).isFile()) continue
-		const name = basename(entry, extname(entry))
+	for (const file of filesOf(directory).sort()) {
+		const extension = extname(file)
+		if (extension.toLowerCase() !== '.svg' || !statSync(file).isFile()) continue
+		const name = relative(directory, file).slice(0, -extension.length).replaceAll(sep, '-')
 		try {
-			if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(name)) throw new Error(`icon: ${file}: rename it in kebab-case (letters, digits and dashes) to use it as local:<name>`)
+			if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(name)) throw new Error(`icon: ${file}: rename it in kebab-case (letters, digits and dashes), with its folders, to use it as local:<name>`)
+			const taken = files.get(`local:${name}`)
+			if (taken) throw new Error(`icon: ${file} and ${taken} are both local:${name}; rename one of them`)
 			const [viewBox, body] = sanitizeSvg(readFileSync(file, 'utf8'), file, report.onWarning)
 			icons.set(`local:${name}`, [viewBox, scopeIds(body, `local-${name}`)])
 			files.set(`local:${name}`, file)
@@ -141,15 +157,19 @@ export function loadLocalIcons(root: string, directory: string, report: LocalIco
 	return { files, icons }
 }
 
-/** Loads every source of icons that the options name; `report` is that of {@link loadLocalIcons}. */
-export function loadSources(root: string, options: ResolvedIconOptions, report?: LocalIconReport): IconSources {
+/** Loads every source of icons: the collections that the options name, or the installed ones, and the local icons. */
+export function loadSources(root: string, options: ResolvedIconOptions, report?: IconReport): IconSources {
 	const collections = new Map<string, Collection>()
-	for (const prefix of options.collections) collections.set(prefix, loadCollection(root, prefix))
+	for (const prefix of options.collections ?? installedCollections(root)) {
+		// Nobody asked for this one by name: only an icon that uses it is an error.
+		if (!options.collections && !collectionFile(root, prefix)) report?.onWarning?.(`icon: package.json declares @iconify-json/${prefix}, but it is not installed; its icons are not available`)
+		else collections.set(prefix, loadCollection(root, prefix))
+	}
 	return { collections, ...loadLocalSources(root, options, report) }
 }
 
 /** The part of the sources that changes while `meeko dev` runs: the local icons. */
-export function loadLocalSources(root: string, options: ResolvedIconOptions, report?: LocalIconReport): Omit<IconSources, 'collections'> {
+export function loadLocalSources(root: string, options: ResolvedIconOptions, report?: IconReport): Omit<IconSources, 'collections'> {
 	const localDirectory = localIconsDirectory(root, options.local)
 	if (localDirectory === undefined) return { localDirectory, localFiles: new Map(), locals: new Map() }
 	const { files, icons } = loadLocalIcons(root, localDirectory, report)
@@ -193,11 +213,13 @@ export function resolveIcon(sources: IconSources, fullName: string): IconData {
 		const icon = sources.locals.get(fullName)
 		if (icon) return icon
 		if (!sources.localDirectory) throw new Error(`icon: "${fullName}" needs a folder of local icons (app/icons or icon.local)`)
-		const close = suggestions(fullName, [...sources.locals.keys()])
+		const names = [...sources.locals.keys()]
+		// The usual mistake with an icon of a subfolder is to leave the folder out.
+		const close = [...new Set([...names.filter((local) => local.endsWith(`-${name}`)), ...suggestions(fullName, names)])].slice(0, 3)
 		throw new Error(`icon: unknown icon "${fullName}": there is no ${name}.svg in ${sources.localDirectory}${close.length ? `. Did you mean ${close.join(', ')}?` : ''}`)
 	}
 	const collection = sources.collections.get(prefix)
-	if (!collection) throw new Error(`icon: "${fullName}" belongs to the collection "${prefix}", which is not in icon.collections`)
+	if (!collection) throw new Error(`icon: "${fullName}" belongs to the collection "${prefix}", which is not in icon.collections or not installed. Install it with: pnpm add -D @iconify-json/${prefix}`)
 	const icon = collectionIcon(collection, name)
 	if (icon) return icon
 	const close = suggestions(name, collection.names).map((candidate) => `${prefix}:${candidate}`)

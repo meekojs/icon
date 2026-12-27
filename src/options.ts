@@ -17,6 +17,7 @@ export interface IconModuleOptions {
 	/**
 	 * Colecciones de Iconify que usa el proyecto, como `'lucide'`. Cada una es un paquete
 	 * `@iconify-json/<colección>` instalado en el proyecto (`pnpm add -D @iconify-json/lucide`).
+	 * Por defecto, todas las que declara su `package.json`; `[]` no usa ninguna.
 	 */
 	readonly collections?: readonly IconCollectionName[]
 	/**
@@ -25,7 +26,8 @@ export interface IconModuleOptions {
 	 */
 	readonly include?: readonly IconInclude[]
 	/**
-	 * Carpeta de SVG propios, relativa a la raíz del proyecto; cada `<nombre>.svg` es `local:<nombre>`.
+	 * Carpeta de SVG propios, relativa a la raíz del proyecto; cada `<nombre>.svg` es `local:<nombre>`,
+	 * y el de una subcarpeta la lleva delante: `marcas/x.svg` es `local:marcas-x`.
 	 * Por defecto, `'app/icons'` si existe; `false` la desactiva.
 	 */
 	readonly local?: false | string
@@ -36,7 +38,8 @@ export interface IconModuleOptions {
 /** Options with defaults applied and validated. */
 export interface ResolvedIconOptions {
 	readonly componentName: string
-	readonly collections: readonly string[]
+	/** `undefined` for the ones that the project declares. */
+	readonly collections: readonly string[] | undefined
 	readonly include: readonly string[]
 	readonly local: false | string | undefined
 	readonly size: string
@@ -52,14 +55,14 @@ export function resolveOptions(options: IconModuleOptions): ResolvedIconOptions 
 	for (const key of Object.keys(options)) if (!['collections', 'componentName', 'include', 'local', 'size'].includes(key)) throw new TypeError(`icon: unknown option ${key}`)
 	const componentName = options.componentName ?? 'UIIcon'
 	if (typeof componentName !== 'string' || !/^[A-Z][A-Za-z0-9]*$/.test(componentName)) throw new TypeError(`icon: invalid componentName ${JSON.stringify(componentName)}; use a PascalCase name such as "AppIcon"`)
-	const collections = options.collections ?? []
-	if (!Array.isArray(collections) || collections.some((name) => typeof name !== 'string' || !prefixPattern.test(name))) throw new TypeError('icon: collections must be a list of Iconify prefixes, such as ["lucide"]')
-	if (collections.includes('local')) throw new TypeError('icon: "local" is reserved for the SVG files of icon.local')
+	const { collections } = options
+	if (collections !== undefined && (!Array.isArray(collections) || collections.some((name) => typeof name !== 'string' || !prefixPattern.test(name)))) throw new TypeError('icon: collections must be a list of Iconify prefixes, such as ["lucide"]')
+	if (collections?.includes('local')) throw new TypeError('icon: "local" is reserved for the SVG files of icon.local')
 	const include = options.include ?? []
 	if (!Array.isArray(include)) throw new TypeError('icon: include must be a list of icon names')
 	for (const name of include) if (typeof name !== 'string' || !iconPattern.test(name)) throw new TypeError(`icon: invalid include entry ${JSON.stringify(name)}; use "collection:name" or "collection:*"`)
 	const size = options.size ?? '1em'
 	if (typeof size !== 'string' || !sizePattern.test(size)) throw new TypeError(`icon: invalid size ${JSON.stringify(size)}; use a CSS length such as "1em" or "20px"`)
 	if (options.local !== undefined && options.local !== false && (typeof options.local !== 'string' || !options.local.trim())) throw new TypeError('icon: local must be a folder or false')
-	return { collections: [...new Set(collections)], componentName, include: [...new Set(include)], local: options.local, size }
+	return { collections: collections && [...new Set(collections)], componentName, include: [...new Set(include)], local: options.local, size }
 }

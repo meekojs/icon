@@ -45,7 +45,7 @@ function includedIcons(sources: IconSources, include: readonly string[]): Record
 		else if (prefix === 'local') Object.assign(icons, Object.fromEntries(sources.locals))
 		else {
 			const collection = sources.collections.get(prefix)
-			if (!collection) throw new Error(`icon: icon.include names "${entry}", but "${prefix}" is not in icon.collections`)
+			if (!collection) throw new Error(`icon: icon.include names "${entry}", but "${prefix}" is not in icon.collections or not installed`)
 			for (const icon of collection.names) icons[`${prefix}:${icon}`] = resolveIcon(sources, `${prefix}:${icon}`)
 		}
 	}

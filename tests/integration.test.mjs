@@ -59,6 +59,16 @@ test('meeko check types icon names in templates and in icon.include, and reports
 	await assert.rejects(readFile(join(generated, 'names-lucide.d.ts')), { code: 'ENOENT' })
 })
 
+test('meeko check types the icons of the installed collections and of the subfolders without any option', { timeout: 240_000 }, async (context) => {
+	const { put, run } = await consumer(context)
+	await put('meeko.config.ts', config('{}'))
+	await put('app/icons/brands/acme.svg', '<svg viewBox="0 0 10 10"><path d="M0 0h10v10z"/></svg>')
+	await put('app/pages/index.meeko', '<template><p><UIIcon name="lucide:search" /><UIIcon name="local:brands-acme" /></p></template>\n')
+	await run('check')
+	await put('app/pages/index.meeko', '<template><UIIcon name="local:acme" /></template>\n')
+	await assert.rejects(run('check'), new RegExp(`index\\.meeko:1:\\d+ ${unknownName('local:acme', 'keyof GeneratedIconNames')}`))
+})
+
 test('icon.componentName changes the autoimported component name', { timeout: 240_000 }, async (context) => {
 	const { put, run } = await consumer(context)
 	await put('meeko.config.ts', config(`{ collections: ['lucide'], componentName: 'Glyph' }`))
@@ -167,6 +177,9 @@ test('meeko dev picks up new local SVG files and an invalid one only leaves itse
 	assert.match(await readFile(join(root, '.meeko', 'types', 'modules', '%40meekojs%2Ficon', 'names-local.d.ts'), 'utf8'), /"local:fresh": true/)
 	await put('app/icons/fresh.svg', svg('M3 3h3'))
 	await shows('d="M3 3h3"')
+	await put('app/icons/brands/acme.svg', svg('M4 4h4'))
+	await put('app/pages/index.meeko', page('local:brands-acme'))
+	await shows('d="M4 4h4"')
 	assert.match(logs(), /Bad Name\.svg: rename it in kebab-case/)
 	assert.match(logs(), /themed\.svg: "@media print" of <style> is ignored/)
 })
