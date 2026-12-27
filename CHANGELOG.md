@@ -1,5 +1,13 @@
 # Cambios de Meeko Icon
 
+## Sin publicar
+
+- **Las animaciones encadenadas ya no se paran.** Los iconos con `begin="a.end"`, como 24 de los 46 de `svg-spinners`, siguen a sus `id`, que ahora llevan el prefijo `meeko_icon_` ([#970](https://github.com/meekojs/meeko/issues/970)).
+- **Los SVG propios conservan sus colores.** El negro implícito cuenta como color, las máscaras y los `clipPath` no, y un mismo color escrito de varias formas es uno solo. Las propiedades de `style` y de las reglas simples de `<style>` pasan a ser atributos en lugar de perderse.
+- **El saneado sólo admite funciones CSS conocidas** en los atributos de un SVG propio, además de las referencias internas `url(#id)`.
+- **`meeko dev` recoge los SVG nuevos sin reiniciar**, en `include: ['local:*']` y en los tipos. Un archivo no válido da un aviso y sólo se descarta él; `meeko build` y `meeko check` siguen fallando.
+- `name=lucide:x` sin comillas y las comillas dobles dentro de `bind:name='…'` también se resuelven al compilar.
+
 ## 2.7.1 — 2026-12-23
 
 - El paquete se publica desde su propio repositorio, sin cambios funcionales.

@@ -78,9 +78,33 @@ test('local SVG files become local:<name>; unknown local names suggest the close
 test('ids are scoped per icon, deterministically, with their references', () => {
 	const body = '<defs><linearGradient id="a"><stop offset="0"/></linearGradient></defs><path fill="url(#a)" href="#a" d="M0 0"/>'
 	const scoped = scopeIds(body, 'logos-x')
-	assert.equal(scoped, '<defs><linearGradient id="meeko-icon-logos-x-a"><stop offset="0"/></linearGradient></defs><path fill="url(#meeko-icon-logos-x-a)" href="#meeko-icon-logos-x-a" d="M0 0"/>')
+	assert.equal(scoped, '<defs><linearGradient id="meeko_icon_logos_x_a"><stop offset="0"/></linearGradient></defs><path fill="url(#meeko_icon_logos_x_a)" href="#meeko_icon_logos_x_a" d="M0 0"/>')
 	assert.equal(scopeIds(body, 'logos-x'), scoped)
 })
+
+test('a chained animation keeps following the scoped ids', () => {
+	const body = '<animate id="a" begin="0;b.end-0.1s"/><animate id="b" begin="a.begin+0.2s; a.end" end="ab.end"/>'
+	assert.equal(scopeIds(body, 'spin-x'), '<animate id="meeko_icon_spin_x_a" begin="0;meeko_icon_spin_x_b.end-0.1s"/><animate id="meeko_icon_spin_x_b" begin="meeko_icon_spin_x_a.begin+0.2s;meeko_icon_spin_x_a.end" end="ab.end"/>')
+})
+
+test('an invalid local SVG throws, or is reported and left out when the caller asks for it', async (context) => {
+	const root = await project({ 'app/icons/logo.svg': '<svg viewBox="0 0 1 1"><path d="M0 0"/></svg>', 'app/icons/Bad Name.svg': '<svg viewBox="0 0 1 1"><path d="M0 0"/></svg>', 'app/icons/broken.svg': '<svg' })
+	context.after(() => rm(root, { recursive: true, force: true }))
+	const errors = []
+	const sources = loadSources(root, resolveOptions({}), (error) => errors.push(error.message))
+	assert.deepEqual([...sources.locals.keys()], ['local:logo'])
+	assert.equal(errors.length, 2)
+	assert.match(errors.join('\n'), /Bad Name\.svg: rename it in kebab-case[\s\S]*broken\.svg/)
+})
+
+for (const [form, tag] of [
+	['an unquoted name', '<UIIcon name=lucide:x />'],
+	['an unquoted name before the end of the tag', '<UIIcon name=lucide:x/>'],
+	['double quotes inside a single-quoted bind:name', `<UIIcon bind:name='open.value ? "lucide:x" : other.value' />`],
+])
+	test(`the transform embeds ${form}`, () => {
+		assert.deepEqual(transformIconTags(`<template>${tag}</template>`, () => ['0 0 24 24', '<path/>'])?.names, ['lucide:x'])
+	})
 
 test('the transform embeds literal names and the literals of bind:name, and nothing in scripts or comments', () => {
 	const icons = { 'lucide:search': ['0 0 24 24', '<path d="M1 1" data-x=\'q\'/>'], 'lucide:x': ['0 0 24 24', '<path d="M2 2"/>'], 'lucide:menu': ['0 0 24 24', '<path d="M3 3"/>'] }
