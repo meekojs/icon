@@ -76,14 +76,14 @@ export default defineMeekoModule<IconModuleOptions>({
 		const resolved = resolveOptions(options)
 		const root = meeko.rootDir
 		// In dev a file that is half written or badly named only leaves its own icon out.
-		const sources = loadSources(root, resolved, meeko.dev ? (error) => meeko.warn(error.message) : undefined)
+		const sources = loadSources(root, resolved, { onInvalid: meeko.dev ? (error) => meeko.warn(error.message) : undefined, onWarning: (message) => meeko.warn(message) })
 		for (const [file, contents] of iconDeclarations(sources, installedCollections(root))) meeko.addTypeTemplate(file, contents)
 
 		// A new, edited or deleted SVG runs this setup again, which types its name and reloads the page.
 		if (resolved.local !== false) meeko.addWatchFile(resolve(root, resolved.local ?? defaultLocalFolder))
 
 		// The Vite plugin of the first setup stays: in dev it reads the local icons again when it needs them.
-		const current = (): IconSources => (meeko.dev ? { ...sources, ...loadLocalSources(root, resolved, () => {}) } : sources)
+		const current = (): IconSources => (meeko.dev ? { ...sources, ...loadLocalSources(root, resolved, { onInvalid: () => {} }) } : sources)
 		const included = includedIcons(sources, resolved.include)
 
 		meeko.addComponentsDir(new URL('./app/components', import.meta.url), { prefix: 'UI', ...(resolved.componentName === 'UIIcon' ? {} : { rename: { Icon: resolved.componentName } }) })

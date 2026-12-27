@@ -91,7 +91,7 @@ test('an invalid local SVG throws, or is reported and left out when the caller a
 	const root = await project({ 'app/icons/logo.svg': '<svg viewBox="0 0 1 1"><path d="M0 0"/></svg>', 'app/icons/Bad Name.svg': '<svg viewBox="0 0 1 1"><path d="M0 0"/></svg>', 'app/icons/broken.svg': '<svg' })
 	context.after(() => rm(root, { recursive: true, force: true }))
 	const errors = []
-	const sources = loadSources(root, resolveOptions({}), (error) => errors.push(error.message))
+	const sources = loadSources(root, resolveOptions({}), { onInvalid: (error) => errors.push(error.message) })
 	assert.deepEqual([...sources.locals.keys()], ['local:logo'])
 	assert.equal(errors.length, 2)
 	assert.match(errors.join('\n'), /Bad Name\.svg: rename it in kebab-case[\s\S]*broken\.svg/)

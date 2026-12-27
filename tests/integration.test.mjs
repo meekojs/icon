@@ -157,6 +157,7 @@ test('meeko dev picks up new local SVG files and an invalid one only leaves itse
 	}
 	await shows('d="M1 1h1"')
 	await put('app/icons/Bad Name.svg', svg('M9 9'))
+	await put('app/icons/themed.svg', '<svg viewBox="0 0 1 1"><style>@media print { path { fill: red } }</style><path d="M0 0"/></svg>')
 	await put('app/icons/fresh.svg', svg('M2 2h2'))
 	await put('app/pages/index.meeko', page('local:fresh'))
 	await shows('d="M2 2h2"')
@@ -164,4 +165,5 @@ test('meeko dev picks up new local SVG files and an invalid one only leaves itse
 	await put('app/icons/fresh.svg', svg('M3 3h3'))
 	await shows('d="M3 3h3"')
 	assert.match(logs(), /Bad Name\.svg: rename it in kebab-case/)
+	assert.match(logs(), /themed\.svg: "@media print" of <style> is ignored/)
 })
