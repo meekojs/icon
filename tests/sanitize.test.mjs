@@ -76,7 +76,11 @@ test('transforms, color functions and internal references are kept', () => {
 for (const [name, content, expected] of [
 	['a white mask keeps its luminance', '<mask id="m"><rect fill="white"/></mask><path mask="url(#m)" fill="#111" d="M1 1"/>', '<mask id="m"><rect fill="white"/></mask><path mask="url(#m)" fill="currentColor" d="M1 1"/>'],
 	['a white clip path does not count as a color', '<path clip-path="url(#c)" fill="#111" d="M1 1"/><clipPath id="c"><rect fill="white"/></clipPath>', '<path clip-path="url(#c)" fill="currentColor" d="M1 1"/><clipPath id="c"><rect fill="white"/></clipPath>'],
-	['the default black counts next to another color', '<path d="M1 1"/><path fill="red" d="M2 2"/>', '<path d="M1 1"/><path fill="red" d="M2 2"/>'],
+	['the default black counts next to another color', '<path d="M1 1"/><path fill="red" d="M2 2"/>', '<g fill="#000"><path d="M1 1"/><path fill="red" d="M2 2"/></g>'],
+	['a mask keeps the paint that it inherits', '<g fill="#fff"><mask id="m"><path d="M1 1"/></mask><path mask="url(#m)" d="M2 2"/></g>', '<g fill="currentColor"><mask id="m" fill="#fff"><path d="M1 1"/></mask><path mask="url(#m)" d="M2 2"/></g>'],
+	['a mask keeps the default black', '<mask id="m"><path fill="#fff" d="M1 1"/><path d="M2 2"/></mask><path mask="url(#m)" d="M3 3"/>', '<mask id="m" fill="#000"><path fill="#fff" d="M1 1"/><path d="M2 2"/></mask><path mask="url(#m)" d="M3 3"/>'],
+	['a shape of <defs> takes the color of its <use>', '<defs><path id="a" d="M1 1"/></defs><use href="#a" fill="red"/>', '<defs><path id="a" d="M1 1"/></defs><use href="#a" fill="currentColor"/>'],
+	['a <use> without a color is black next to another color', '<defs><path id="a" d="M1 1"/></defs><use href="#a"/><path fill="red" d="M2 2"/>', '<g fill="#000"><defs><path id="a" d="M1 1"/></defs><use href="#a"/><path fill="red" d="M2 2"/></g>'],
 	['one color written in several ways is one color', '<path fill="#000" d="M1 1"/><path fill="black" d="M2 2"/><path fill="rgb(0, 0, 0)" d="M3 3"/><path d="M4 4"/>', '<path fill="currentColor" d="M1 1"/><path fill="currentColor" d="M2 2"/><path fill="currentColor" d="M3 3"/><path d="M4 4"/>'],
 	['a line drawing without fill="none" is monochrome', '<path stroke="#333" d="M1 1"/>', '<path stroke="currentColor" d="M1 1"/>'],
 	['the rules of <style> become attributes', '<style>/* x */ .a, .b { fill: red } .b { fill: blue !important; behavior: url(x) } @media (prefers-color-scheme: dark) { .a { fill: white } }</style><path class="a" d="M1 1"/><path class="b" d="M2 2"/>', '<path d="M1 1" fill="red"/><path d="M2 2" fill="blue"/>'],
@@ -84,3 +88,26 @@ for (const [name, content, expected] of [
 	['style wins over <style>, and <style> over attributes', '<style>path{fill:blue;stroke:blue}</style><path fill="green" style="fill:red" d="M1 1"/>', '<path fill="red" d="M1 1" stroke="blue"/>'],
 ])
 	test(`colors: ${name}`, () => assert.equal(drawing(content), expected))
+
+for (const [name, css, content, expected] of [
+	['descendants', '.a .b{fill:red}', '<g class="a"><g><path class="b" d="M1 1"/></g></g><path class="b" fill="blue" d="M2 2"/>', '<g><g><path d="M1 1" fill="red"/></g></g><path fill="blue" d="M2 2"/>'],
+	['children', '.a>path{fill:red}', '<g class="a"><path d="M1 1"/><g><path fill="blue" d="M2 2"/></g></g>', '<g><path d="M1 1" fill="red"/><g><path fill="blue" d="M2 2"/></g></g>'],
+	['a tag with classes', 'path.a.b{fill:red}', '<path class="b a" d="M1 1"/><path class="a" fill="blue" d="M2 2"/>', '<path d="M1 1" fill="red"/><path fill="blue" d="M2 2"/>'],
+	['the most specific rule wins, not the last', '#x{fill:red}g .a{fill:blue}.a{fill:green}', '<g><path id="x" class="a" d="M1 1"/><path class="a" d="M2 2"/></g>', '<g><path id="x" d="M1 1" fill="red"/><path d="M2 2" fill="blue"/></g>'],
+	['!important wins over a more specific rule and over style', 'path{fill:red!important}.a{fill:blue}', '<path class="a" style="fill:green" d="M1 1"/><path fill="blue" d="M2 2" class="b"/><circle fill="blue" r="1"/>', '<path d="M1 1" fill="red"/><path fill="red" d="M2 2"/><circle fill="blue" r="1"/>'],
+])
+	test(`selectors of <style>: ${name}`, () => {
+		const warnings = []
+		assert.equal(sanitizeSvg(`<svg viewBox="0 0 9 9"><style>${css}</style>${content}</svg>`, 'x.svg', (message) => warnings.push(message))[1], expected)
+		assert.deepEqual(warnings, [])
+	})
+
+test('a rule of <style> that cannot become attributes gives a warning with its file and its selector', () => {
+	const warnings = []
+	const css = '@charset "utf-8"; @media (prefers-color-scheme: dark) { path { fill: white } } path:hover, .a + .b { fill: red } .c:hover { cursor: pointer }'
+	assert.equal(sanitizeSvg(`<svg viewBox="0 0 9 9"><style>${css}</style><path d="M1 1"/></svg>`, 'x.svg', (message) => warnings.push(message))[1], '<path d="M1 1"/>')
+	assert.deepEqual(
+		warnings.map((warning) => /^icon: x\.svg: "(.*)" of <style> is ignored/.exec(warning)?.[1]),
+		['@media (prefers-color-scheme: dark)', 'path:hover', '.a + .b'],
+	)
+})

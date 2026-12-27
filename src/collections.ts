@@ -96,6 +96,14 @@ export function collectionIcon(collection: Collection, name: string): IconData |
 	return [svg.attributes.viewBox, scopeIds(svg.body, `${collection.prefix}-${name}`)]
 }
 
+/** Receives the problems of the local SVG files. */
+export interface LocalIconReport {
+	/** The error of a file that cannot be used, which is then left out. Without it, the first one is thrown. */
+	readonly onInvalid?: ((error: Error) => void) | undefined
+	/** A part of a file that is ignored. */
+	readonly onWarning?: ((message: string) => void) | undefined
+}
+
 /** Absolute folder of the local icons: `icon.local`, or `app/icons` if it exists. */
 export function localIconsDirectory(root: string, local: ResolvedIconOptions['local']): string | undefined {
 	if (local === false) return undefined
@@ -108,9 +116,9 @@ export function localIconsDirectory(root: string, local: ResolvedIconOptions['lo
 /**
  * Reads and sanitizes the SVG files of the local folder; names are the file names without `.svg`.
  *
- * @param onInvalid Receives the error of each file that cannot be used, which is then left out. Without it, the first one is thrown.
+ * @param report What to do with the problems of the files.
  */
-export function loadLocalIcons(root: string, directory: string, onInvalid?: (error: Error) => void): { files: Map<string, string>; icons: Map<string, IconData> } {
+export function loadLocalIcons(root: string, directory: string, report: LocalIconReport = {}): { files: Map<string, string>; icons: Map<string, IconData> } {
 	const files = new Map<string, string>()
 	const icons = new Map<string, IconData>()
 	const inside = relative(realpathSync(root), realpathSync(directory))
@@ -122,29 +130,29 @@ export function loadLocalIcons(root: string, directory: string, onInvalid?: (err
 		const name = basename(entry, extname(entry))
 		try {
 			if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(name)) throw new Error(`icon: ${file}: rename it in kebab-case (letters, digits and dashes) to use it as local:<name>`)
-			const [viewBox, body] = sanitizeSvg(readFileSync(file, 'utf8'), file)
+			const [viewBox, body] = sanitizeSvg(readFileSync(file, 'utf8'), file, report.onWarning)
 			icons.set(`local:${name}`, [viewBox, scopeIds(body, `local-${name}`)])
 			files.set(`local:${name}`, file)
 		} catch (error) {
-			if (!onInvalid) throw error
-			onInvalid(error as Error)
+			if (!report.onInvalid) throw error
+			report.onInvalid(error as Error)
 		}
 	}
 	return { files, icons }
 }
 
-/** Loads every source of icons that the options name; `onInvalid` is that of {@link loadLocalIcons}. */
-export function loadSources(root: string, options: ResolvedIconOptions, onInvalid?: (error: Error) => void): IconSources {
+/** Loads every source of icons that the options name; `report` is that of {@link loadLocalIcons}. */
+export function loadSources(root: string, options: ResolvedIconOptions, report?: LocalIconReport): IconSources {
 	const collections = new Map<string, Collection>()
 	for (const prefix of options.collections) collections.set(prefix, loadCollection(root, prefix))
-	return { collections, ...loadLocalSources(root, options, onInvalid) }
+	return { collections, ...loadLocalSources(root, options, report) }
 }
 
 /** The part of the sources that changes while `meeko dev` runs: the local icons. */
-export function loadLocalSources(root: string, options: ResolvedIconOptions, onInvalid?: (error: Error) => void): Omit<IconSources, 'collections'> {
+export function loadLocalSources(root: string, options: ResolvedIconOptions, report?: LocalIconReport): Omit<IconSources, 'collections'> {
 	const localDirectory = localIconsDirectory(root, options.local)
 	if (localDirectory === undefined) return { localDirectory, localFiles: new Map(), locals: new Map() }
-	const { files, icons } = loadLocalIcons(root, localDirectory, onInvalid)
+	const { files, icons } = loadLocalIcons(root, localDirectory, report)
 	return { localDirectory, localFiles: files, locals: icons }
 }
 

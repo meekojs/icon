@@ -1,4 +1,7 @@
 import type { IconData } from './index'
+import type { SvgElement, SvgNode } from './svg-styles'
+
+import { applyStyles } from './svg-styles'
 
 /**
  * Sanitizer for the project's own SVG files. It keeps an allowlist of shape, gradient and
@@ -6,8 +9,9 @@ import type { IconData } from './index'
  * can run code, load a resource or style the page: `<script>`, `<style>`, `<foreignObject>`,
  * `<image>`, `<a>`, animations, `on*` handlers, `style`, `class` and any reference outside the
  * icon (`href` and `url(...)` only point at `#id`). The presentation properties of `style` and of
- * the simple rules of `<style>` become attributes first, so the drawing keeps its look. Monochrome
- * icons are normalized to `currentColor`, so they take the color of the text.
+ * `<style>` become attributes first (svg-styles.ts), so the drawing keeps its look. Monochrome icons
+ * are normalized to `currentColor`, so they take the color of the text; the others keep all theirs,
+ * the black of the shapes without a `fill` included.
  */
 
 const elements = new Set([
@@ -108,11 +112,14 @@ const inherited = new Set(['clip-rule', 'color', 'fill', 'fill-opacity', 'fill-r
 /** Paint attributes whose colors decide whether an icon is monochrome. */
 const paints = new Set(['color', 'fill', 'stop-color', 'stroke'])
 
-/** Presentation attributes that `style` and `<style>` can also set. `color` only matters to the page around the icon. */
-const properties = new Set(['clip-path', 'clip-rule', 'display', 'fill', 'fill-opacity', 'fill-rule', 'font-family', 'font-size', 'font-style', 'font-weight', 'letter-spacing', 'mask', 'opacity', 'paint-order', 'stop-color', 'stop-opacity', 'stroke', 'stroke-dasharray', 'stroke-dashoffset', 'stroke-linecap', 'stroke-linejoin', 'stroke-miterlimit', 'stroke-opacity', 'stroke-width', 'text-anchor', 'vector-effect', 'visibility'])
-
 /** Elements that paint their inside in black when nothing sets their `fill`. */
 const filled = new Set(['circle', 'ellipse', 'path', 'polygon', 'polyline', 'rect', 'text'])
+
+/** The `fill` of a shape that nothing colors. */
+const black = '#000'
+
+/** Elements whose content is only drawn where a `<use>` names it. */
+const templates = new Set(['defs', 'pattern', 'symbol'])
 
 /** Elements whose colors are never seen: a mask uses their luminance and a clip path only their shape. */
 const unpainted = new Set(['clipPath', 'mask'])
@@ -122,13 +129,6 @@ const functions = new Set(['calc', 'circle', 'color', 'color-mix', 'ellipse', 'h
 
 /** Elements dropped with all their content. */
 const dropped = new Set(['a', 'animate', 'animateMotion', 'animateTransform', 'audio', 'desc', 'discard', 'feImage', 'filter', 'foreignObject', 'iframe', 'image', 'metadata', 'script', 'set', 'style', 'title', 'video'])
-
-interface Element {
-	readonly attributes: Map<string, string>
-	readonly children: Node[]
-	readonly name: string
-}
-type Node = Element | string
 
 /** An error that names the file and what is wrong with it. */
 function invalid(file: string, message: string): never {
@@ -157,9 +157,9 @@ function escapeAttribute(value: string): string {
 }
 
 /** Parses the markup of an SVG file into a tree; comments and processing instructions are dropped, and CDATA is text. */
-function parse(source: string, file: string): Element {
-	const root: Element = { attributes: new Map(), children: [], name: '#root' }
-	const stack: Element[] = [root]
+function parse(source: string, file: string): SvgElement {
+	const root: SvgElement = { attributes: new Map(), children: [], name: '#root' }
+	const stack: SvgElement[] = [root]
 	let index = 0
 	while (index < source.length) {
 		const open = source.indexOf('<', index)
@@ -198,7 +198,7 @@ function parse(source: string, file: string): Element {
 		}
 		const tag = /^<([A-Za-z][\w:.-]*)/.exec(source.slice(open))
 		if (!tag) invalid(file, `invalid markup at offset ${open}`)
-		const element: Element = { attributes: new Map(), children: [], name: tag[1]! }
+		const element: SvgElement = { attributes: new Map(), children: [], name: tag[1]! }
 		let cursor = open + tag[0].length
 		const attribute = /\s*([^\s"'<>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/y
 		for (;;) {
@@ -219,62 +219,6 @@ function parse(source: string, file: string): Element {
 	}
 	if (stack.length > 1) invalid(file, `unclosed <${stack.at(-1)!.name}>`)
 	return root
-}
-
-/** The presentation properties of a CSS declaration block. */
-function declarations(css: string): Array<readonly [string, string]> {
-	return css.split(';').flatMap((declaration) => {
-		const colon = declaration.indexOf(':')
-		const name = declaration.slice(0, colon).trim().toLowerCase()
-		const value = declaration
-			.slice(colon + 1)
-			.replace(/!\s*important\s*$/i, '')
-			.trim()
-		return colon > 0 && value && properties.has(name) ? [[name, value] as const] : []
-	})
-}
-
-interface StyleRule {
-	readonly declarations: ReadonlyArray<readonly [string, string]>
-	readonly selector: string
-}
-
-/** The rules of the `<style>` elements with a simple selector (`path`, `.a`, `#a`), from least to most specific. */
-function styleRules(nodes: readonly Node[]): StyleRule[] {
-	const rules: StyleRule[] = []
-	const collect = (children: readonly Node[]): void => {
-		for (const node of children) {
-			if (typeof node === 'string') continue
-			if (node.name !== 'style') {
-				collect(node.children)
-				continue
-			}
-			const css = node.children
-				.filter((child) => typeof child === 'string')
-				.join('')
-				.replace(/\/\*[\s\S]*?\*\//g, '')
-				// An at-rule, such as a dark theme in @media, does not always apply.
-				.replace(/@[^{};]*(?:;|\{(?:[^{}]*\{[^{}]*\})*[^{}]*\})/g, '')
-			for (const [, selectors, block] of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
-				for (const selector of selectors!.split(',')) if (/^\s*[.#]?[\w-]+\s*$/.test(selector)) rules.push({ declarations: declarations(block!), selector: selector.trim() })
-			}
-		}
-	}
-	collect(nodes)
-	const specificity = ({ selector }: StyleRule): number => (selector.startsWith('#') ? 2 : selector.startsWith('.') ? 1 : 0)
-	return rules.sort((a, b) => specificity(a) - specificity(b))
-}
-
-/** Writes the properties of `<style>` and `style` as attributes, which they override in CSS too. */
-function applyStyles(element: Element, rules: readonly StyleRule[]): void {
-	const classes = new Set(element.attributes.get('class')?.split(/\s+/))
-	const id = element.attributes.get('id')
-	for (const { declarations: block, selector } of rules) {
-		const matches = selector.startsWith('.') ? classes.has(selector.slice(1)) : selector.startsWith('#') ? selector.slice(1) === id : selector === element.name
-		if (matches) for (const [name, value] of block) element.attributes.set(name, value)
-	}
-	for (const [name, value] of declarations(element.attributes.get('style') ?? '')) element.attributes.set(name, value)
-	for (const child of element.children) if (typeof child !== 'string') applyStyles(child, rules)
 }
 
 /** Whether an attribute value refers only to the icon itself. */
@@ -308,21 +252,69 @@ function normalizeColor(value: string): string {
 		: color
 }
 
-/** The distinct colors that a tree paints, with the black of the shapes that nothing colors. */
-function colors(nodes: readonly Node[], found: Set<string>, inheritedFill?: string, inheritedStroke?: string): Set<string> {
+/** What {@link scanPaints} finds in a tree. */
+interface Paints {
+	readonly colors: Set<string>
+	/** Whether some shape has no `fill`, neither its own nor inherited: it is black. */
+	implicitFill: boolean
+}
+
+/** The colors that a tree paints, with the black of the shapes that nothing colors. `targets` are its elements by id, for `<use>`. */
+function scanPaints(nodes: readonly SvgNode[], targets: ReadonlyMap<string, SvgElement>, inheritedFill?: string, inheritedStroke?: string): Paints {
+	const paint: Paints = { colors: new Set(), implicitFill: false }
+	const used = new Set<string>()
+	const visit = (children: readonly SvgNode[], drawn: boolean, outerFill?: string, outerStroke?: string): void => {
+		for (const node of children) {
+			if (typeof node === 'string' || unpainted.has(node.name) || dropped.has(node.name)) continue
+			const fill = node.attributes.get('fill') ?? outerFill
+			const stroke = node.attributes.get('stroke') ?? outerStroke
+			for (const [name, value] of node.attributes) if (paints.has(name) && isColor(value)) paint.colors.add(normalizeColor(value))
+			if (drawn && filled.has(node.name) && fill === undefined) {
+				paint.implicitFill = true
+				// A line drawing that forgets fill="none" is still an icon of one color.
+				if (stroke === undefined || stroke === 'none') paint.colors.add('#000000')
+			}
+			visit(node.children, drawn && !templates.has(node.name), fill, stroke)
+			if (node.name !== 'use' || !drawn) continue
+			// What <use> draws inherits from it, not from where it is written.
+			const id = (node.attributes.get('href') ?? node.attributes.get('xlink:href') ?? '').trim().slice(1)
+			const target = targets.get(id)
+			const key = JSON.stringify([id, fill, stroke])
+			if (!target || used.has(key)) continue
+			used.add(key)
+			if (target.name === 'symbol') visit(target.children, true, target.attributes.get('fill') ?? fill, target.attributes.get('stroke') ?? stroke)
+			else visit([target], true, fill, stroke)
+		}
+	}
+	visit(nodes, true, inheritedFill, inheritedStroke)
+	return paint
+}
+
+/** The elements of a tree by id. */
+function elementsById(nodes: readonly SvgNode[], found = new Map<string, SvgElement>()): Map<string, SvgElement> {
 	for (const node of nodes) {
-		if (typeof node === 'string' || unpainted.has(node.name) || dropped.has(node.name)) continue
-		const fill = node.attributes.get('fill') ?? inheritedFill
-		const stroke = node.attributes.get('stroke') ?? inheritedStroke
-		for (const [name, value] of node.attributes) if (paints.has(name) && isColor(value)) found.add(normalizeColor(value))
-		// A line drawing that forgets fill="none" is still an icon of one color.
-		if (filled.has(node.name) && fill === undefined && (stroke === undefined || stroke === 'none')) found.add('#000000')
-		colors(node.children, found, fill, stroke)
+		if (typeof node === 'string') continue
+		const id = node.attributes.get('id')
+		if (id !== undefined && !found.has(id)) found.set(id, node)
+		elementsById(node.children, found)
 	}
 	return found
 }
 
-function serialize(nodes: readonly Node[], monochrome: boolean): string {
+/** Writes in each mask the paint that it inherits, before that paint becomes the color of the text: a mask needs its own luminance. */
+function fixMaskPaints(nodes: readonly SvgNode[], targets: ReadonlyMap<string, SvgElement>, inheritedFill?: string, inheritedStroke?: string): void {
+	for (const node of nodes) {
+		if (typeof node === 'string') continue
+		const fill = node.attributes.get('fill') ?? inheritedFill
+		const stroke = node.attributes.get('stroke') ?? inheritedStroke
+		if (node.name === 'mask') {
+			if (scanPaints(node.children, targets, node.attributes.get('fill')).implicitFill) node.attributes.set('fill', fill ?? black)
+			if (stroke !== undefined) node.attributes.set('stroke', stroke)
+		} else fixMaskPaints(node.children, targets, fill, stroke)
+	}
+}
+
+function serialize(nodes: readonly SvgNode[], monochrome: boolean): string {
 	let output = ''
 	for (const node of nodes) {
 		if (typeof node === 'string') {
@@ -330,13 +322,14 @@ function serialize(nodes: readonly Node[], monochrome: boolean): string {
 			continue
 		}
 		if (dropped.has(node.name) || !elements.has(node.name)) continue
+		const recolor = monochrome && !unpainted.has(node.name)
 		const kept: string[] = []
 		for (const [name, raw] of node.attributes) {
 			if (!attributes.has(name) || !safeValue(name, raw)) continue
-			const value = monochrome && paints.has(name) && isColor(raw) ? 'currentColor' : raw
+			const value = recolor && paints.has(name) && isColor(raw) ? 'currentColor' : raw
 			kept.push(` ${name}="${escapeAttribute(value)}"`)
 		}
-		const children = serialize(node.children, monochrome && !unpainted.has(node.name))
+		const children = serialize(node.children, recolor)
 		output += children ? `<${node.name}${kept.join('')}>${children}</${node.name}>` : `<${node.name}${kept.join('')}/>`
 	}
 	return output.replace(/>\s+</g, '><').trim()
@@ -352,15 +345,16 @@ function dimension(value: string | undefined): number | undefined {
  *
  * @param source Text of the SVG file.
  * @param file Name of the file, for the errors.
+ * @param warn Receives a message for each part of its styles that is ignored.
  * @returns The icon, monochrome ones normalized to `currentColor`.
  * @throws {TypeError} If the file is not a single `<svg>` element or has no usable `viewBox`.
  */
-export function sanitizeSvg(source: string, file: string): IconData {
+export function sanitizeSvg(source: string, file: string, warn: (message: string) => void = () => {}): IconData {
 	const root = parse(source.replace(/^\uFEFF/, ''), file)
-	const svgs = root.children.filter((node): node is Element => typeof node !== 'string')
+	const svgs = root.children.filter((node): node is SvgElement => typeof node !== 'string')
 	if (svgs.length !== 1 || svgs[0]!.name !== 'svg') invalid(file, 'must contain exactly one <svg> element')
 	const svg = svgs[0]!
-	applyStyles(svg, styleRules(svg.children))
+	applyStyles(svg, (message) => warn(`icon: ${file}: ${message}`))
 	let viewBox = svg.attributes
 		.get('viewBox')
 		?.trim()
@@ -372,10 +366,15 @@ export function sanitizeSvg(source: string, file: string): IconData {
 		if (width && height) viewBox = [0, 0, width, height]
 	}
 	if (!viewBox || viewBox.length !== 4 || viewBox.some((value) => !Number.isFinite(value)) || viewBox[2]! <= 0 || viewBox[3]! <= 0) invalid(file, 'needs a viewBox (or a numeric width and height)')
-	const monochrome = colors([svg], new Set()).size <= 1
+	const targets = elementsById([svg])
+	const { colors, implicitFill } = scanPaints([svg], targets)
+	const monochrome = colors.size <= 1
+	if (monochrome) fixMaskPaints([svg], targets)
+	// The <svg> of the page has fill="currentColor", which these shapes would inherit.
+	else if (implicitFill) svg.attributes.set('fill', black)
 	const wrapper = new Map<string, string>()
 	for (const [name, value] of svg.attributes) if (inherited.has(name)) wrapper.set(name, value)
-	const content: Element = wrapper.size ? { attributes: wrapper, children: svg.children, name: 'g' } : { attributes: new Map(), children: svg.children, name: '#fragment' }
+	const content: SvgElement = wrapper.size ? { attributes: wrapper, children: svg.children, name: 'g' } : { attributes: new Map(), children: svg.children, name: '#fragment' }
 	const body = content.name === 'g' ? serialize([content], monochrome) : serialize(content.children, monochrome)
 	if (!body) invalid(file, 'has no drawable content after sanitizing')
 	return [viewBox.join(' '), body]
