@@ -1,6 +1,5 @@
 .env
 .meeko/
-.pnpm-store/
 *.d.meeko.ts
 *.generated.ts
 *.tsbuildinfo
