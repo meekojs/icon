@@ -60,7 +60,7 @@
 		"@iconify-json/mdi": "^1.2.3",
 		"@iconify-json/tabler": "1.2.46",
 		"@meekojs/eslint-plugin": "^1.16.0",
-		"@meekojs/meeko": "^2.7.0",
+		"@meekojs/meeko": "^2.11.0",
 		"@meekojs/prettier-plugin": "^1.16.0",
 		"@meekojs/ui": "^3.0.1",
 		"@types/node": "^24.19.2",
