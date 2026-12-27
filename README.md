@@ -26,6 +26,10 @@ export default defineMeekoConfig({
 })
 ```
 
+Sin `collections`, se usan todas las `@iconify-json/*` que declara tu `package.json`. Nómbralas para limitarlas: cada una añade sus nombres a los tipos.
+
+Tus SVG van en `app/icons`: `logo.svg` es `local:logo`, y `marcas/x.svg`, `local:marcas-x`.
+
 `componentName` cambia el nombre autoimportado; por defecto es `UIIcon`. Acepta cualquier nombre
 PascalCase, por ejemplo `Icon`, `AppIcon` o `Glyph`.
 

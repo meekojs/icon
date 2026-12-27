@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
@@ -25,7 +25,7 @@ async function project(files) {
 }
 
 test('options are validated with errors that name the option', () => {
-	assert.deepEqual(resolveOptions({}), { collections: [], componentName: 'UIIcon', include: [], local: undefined, size: '1em' })
+	assert.deepEqual(resolveOptions({}), { collections: undefined, componentName: 'UIIcon', include: [], local: undefined, size: '1em' })
 	assert.deepEqual(resolveOptions({ collections: ['lucide', 'lucide'], componentName: 'AppIcon', include: ['lucide:x', 'mdi:*'], size: '20px', local: false }), { collections: ['lucide'], componentName: 'AppIcon', include: ['lucide:x', 'mdi:*'], local: false, size: '20px' })
 	assert.throws(() => resolveOptions({ colections: ['lucide'] }), /icon: unknown option colections/)
 	assert.throws(() => resolveOptions({ componentName: 'app-icon' }), /invalid componentName/)
@@ -73,6 +73,39 @@ test('local SVG files become local:<name>; unknown local names suggest the close
 	await writeFile(join(root, 'app/icons/Bad Name.svg'), '<svg viewBox="0 0 1 1"><path d="M0 0"/></svg>')
 	assert.throws(() => loadSources(root, resolveOptions({})), /rename it in kebab-case/)
 	assert.throws(() => loadSources(root, resolveOptions({ local: 'missing' })), /icon\.local names a folder that does not exist/)
+})
+
+test('without icon.collections, the ones that package.json declares are used, and a missing one only gives a warning', async (context) => {
+	const root = await project({ 'package.json': JSON.stringify({ devDependencies: { '@iconify-json/lucide': '*', '@iconify-json/no-such-set': '*' } }) })
+	context.after(() => rm(root, { recursive: true, force: true }))
+	const warnings = []
+	const load = (options) => [...loadSources(root, resolveOptions(options), { onWarning: (message) => warnings.push(message) }).collections.keys()]
+	assert.deepEqual(load({}), ['lucide'])
+	assert.equal(warnings.length, 1)
+	assert.match(warnings[0], /@iconify-json\/no-such-set, but it is not installed/)
+	assert.deepEqual(load({ collections: [] }), [])
+	assert.throws(() => load({ collections: ['no-such-set'] }), /is not installed/)
+})
+
+test('an SVG of a subfolder carries its folders in the name, and two files with the same name are an error', async (context) => {
+	const svg = '<svg viewBox="0 0 1 1"><path d="M0 0"/></svg>'
+	const root = await project({ 'app/icons/logo.svg': svg, 'app/icons/brands/x.svg': svg, 'app/icons/brands/social/chat.svg': svg, 'app/icons/brands/notes.txt': '' })
+	context.after(() => rm(root, { recursive: true, force: true }))
+	const sources = loadSources(root, resolveOptions({}))
+	assert.deepEqual([...sources.locals.keys()].sort(), ['local:brands-social-chat', 'local:brands-x', 'local:logo'])
+	assert.equal(sources.localFiles.get('local:brands-x'), join(root, 'app/icons/brands/x.svg'))
+	assert.throws(() => resolveIcon(sources, 'local:chat'), /Did you mean local:brands-social-chat\?/)
+	await writeFile(join(root, 'app/icons/brands-x.svg'), svg)
+	assert.throws(() => loadSources(root, resolveOptions({})), /brands-x\.svg.* are both local:brands-x; rename one of them/)
+})
+
+test('a link to a folder outside the project is not followed', async (context) => {
+	const svg = '<svg viewBox="0 0 1 1"><path d="M0 0"/></svg>'
+	const outside = await project({ 'secret.svg': svg })
+	const root = await project({ 'app/icons/logo.svg': svg })
+	context.after(() => Promise.all([outside, root].map((folder) => rm(folder, { recursive: true, force: true }))))
+	await symlink(outside, join(root, 'app/icons/linked'), 'junction')
+	assert.deepEqual([...loadSources(root, resolveOptions({})).locals.keys()], ['local:logo'])
 })
 
 test('ids are scoped per icon, deterministically, with their references', () => {
