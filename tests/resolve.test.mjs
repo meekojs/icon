@@ -9,7 +9,7 @@ import { iconDeclarations } from '../dist/declarations.js'
 import { iconView } from '../dist/index.js'
 import { resolveOptions } from '../dist/options.js'
 import { missingIconMessage } from '../dist/runtime.js'
-import { transformIconTags } from '../dist/transform.js'
+import { iconModule, iconModuleNames, transformIconTags } from '../dist/transform.js'
 
 const packageRoot = fileURLToPath(new URL('..', import.meta.url))
 
@@ -102,23 +102,24 @@ for (const [form, tag] of [
 	['an unquoted name before the end of the tag', '<UIIcon name=lucide:x/>'],
 	['double quotes inside a single-quoted bind:name', `<UIIcon bind:name='open.value ? "lucide:x" : other.value' />`],
 ])
-	test(`the transform embeds ${form}`, () => {
-		assert.deepEqual(transformIconTags(`<template>${tag}</template>`, () => ['0 0 24 24', '<path/>'])?.names, ['lucide:x'])
+	test(`the transform resolves ${form}`, () => {
+		assert.deepEqual(transformIconTags(`<template>${tag}</template>`, () => true)?.names, ['lucide:x'])
 	})
 
-test('the transform embeds literal names and the literals of bind:name, and nothing in scripts or comments', () => {
-	const icons = { 'lucide:search': ['0 0 24 24', '<path d="M1 1" data-x=\'q\'/>'], 'lucide:x': ['0 0 24 24', '<path d="M2 2"/>'], 'lucide:menu': ['0 0 24 24', '<path d="M3 3"/>'] }
+test('the transform imports literal names and the literals of bind:name, and nothing in scripts or comments', () => {
+	const icons = new Set(['lucide:search', 'lucide:x', 'lucide:menu'])
 	const resolve = (name) => {
-		if (!icons[name]) throw new Error(`icon: unknown icon "${name}"`)
-		return icons[name]
+		if (!icons.has(name)) throw new Error(`icon: unknown icon "${name}"`)
+		return true
 	}
-	const source = `<script lang="ts">const s = '<UIIcon name="lucide:search" />'</script>
+	const source = `<script lang="ts" generic="T extends Record<string, string>">const s = '<UIIcon name="lucide:search" />'</script>
 <template>
 	<!-- <UIIcon name="lucide:nope" /> -->
 	<UIIcon name="lucide:search" label="Buscar" />
 	<UIIcon
 		bind:name="open.value ? 'lucide:x' : 'lucide:menu'"
 	/>
+	<UIIcon name="lucide:search" />
 	<UIIcon bind:name="name.value" />
 	<UIIconic name="lucide:search" />
 </template>
@@ -126,12 +127,11 @@ test('the transform embeds literal names and the literals of bind:name, and noth
 `
 	const result = transformIconTags(source, resolve)
 	assert.deepEqual(result.names.sort(), ['lucide:menu', 'lucide:search', 'lucide:x'])
-	assert.equal(result.code.match(/bind:resolved=/g).length, 2)
-	assert.ok(result.code.includes(`<UIIcon bind:resolved="{'lucide:search':['0 0 24 24','\\u003cpath d=\\u0022M1 1\\u0022 data-x=\\'q\\'/\\u003e']}" name="lucide:search" label="Buscar" />`), result.code)
-	assert.ok(result.code.includes(`<UIIcon bind:resolved="{'lucide:x':['0 0 24 24','\\u003cpath d=\\u0022M2 2\\u0022/\\u003e'],'lucide:menu':`))
-	// The embedded value is a JavaScript expression that gives back the icon.
-	const expression = /bind:resolved="([^"]*)" name="lucide:search"/.exec(result.code)[1]
-	assert.deepEqual(new Function(`return ${expression}`)(), { 'lucide:search': icons['lucide:search'] })
+	assert.equal(result.code.match(/bind:resolved=/g).length, 3)
+	assert.ok(result.code.startsWith(`<script lang="ts" generic="T extends Record<string, string>">import { i0 as __meekoIcon2, i1 as __meekoIcon0, i2 as __meekoIcon1 } from 'virtual:meeko-icon/lucide:menu,lucide:search,lucide:x';const s = `), result.code)
+	assert.equal(result.code.split(`<UIIcon bind:resolved="{'lucide:search':__meekoIcon0}" name="lucide:search"`).length, 3)
+	assert.ok(result.code.includes(`<UIIcon bind:resolved="{'lucide:x':__meekoIcon1,'lucide:menu':__meekoIcon2}"`))
+	assert.equal(result.code.split('\n').length, source.split('\n').length, 'every tag keeps its line')
 	assert.equal(transformIconTags('<template><p>none</p></template>', resolve), undefined)
 	const custom = transformIconTags('<template><Glyph name="lucide:search" /><UIIcon name="lucide:x" /></template>', resolve, 'Glyph')
 	assert.equal(custom.code.match(/bind:resolved=/g).length, 1)
@@ -144,6 +144,30 @@ test('the transform embeds literal names and the literals of bind:name, and noth
 			assert.equal(error.offset, 12)
 			return true
 		},
+	)
+})
+
+test('the imports go to the client script, or to a new one', () => {
+	const imported = `import { i0 as __meekoIcon0 } from 'virtual:meeko-icon/lucide:x';`
+	const template = '<template><UIIcon name="lucide:x" /></template>'
+	const code = (source) => transformIconTags(source, () => true).code
+	assert.ok(code(template).startsWith(`<script lang="ts">${imported}</script><template>`))
+	const server = '<!-- <script lang="ts"> --><script server lang="ts">const a = 1</script>'
+	assert.ok(code(`${server}${template}`).startsWith(`<script lang="ts">${imported}</script>${server}`))
+	assert.ok(code(`${server}<script lang="ts">const b = 2</script>${template}`).startsWith(`${server}<script lang="ts">${imported}const b = 2</script>`))
+})
+
+test('an icon that the registry of icon.include has is checked, not imported again', () => {
+	assert.equal(
+		transformIconTags('<template><UIIcon name="lucide:x" /></template>', () => false),
+		undefined,
+	)
+})
+
+test('the module of a component exports its icons in the order of its id', () => {
+	assert.equal(
+		iconModule(iconModuleNames('lucide:a,local:b'), (name) => ['0 0 1 1', name]),
+		'export const i0 = ["0 0 1 1","lucide:a"];\nexport const i1 = ["0 0 1 1","local:b"];\n',
 	)
 })
 

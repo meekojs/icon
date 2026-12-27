@@ -2,10 +2,13 @@ import type { IconData } from './index'
 
 /**
  * Build-time resolution of `<UIIcon>` tags in the source of a `.meeko` component, before Meeko
- * compiles it. A literal `name="lucide:search"` gets `bind:resolved="{…}"` with that icon, so the
- * component chunk carries exactly the icons it uses. String literals inside `bind:name` are
- * resolved the same way, so `bind:name="open.value ? 'lucide:x' : 'lucide:menu'"` needs no
- * `icon.include`. The SSR and the browser builds see the same text, so hydration matches.
+ * compiles it. A literal `name="lucide:search"` gets `bind:resolved="{…}"` with that icon, which
+ * the script of the component imports from a module with its icons: a route loads exactly the ones
+ * it uses, and a component has one copy of each, however many times it draws it. A module per icon,
+ * with one copy for the whole application, was slower: each set of routes that shares an icon
+ * became a file of its own (11 files per page instead of 4, and more bytes). String literals inside `bind:name` are resolved the same way, so
+ * `bind:name="open.value ? 'lucide:x' : 'lucide:menu'"` needs no `icon.include`. The SSR and the
+ * browser builds see the same text, so hydration matches.
  */
 
 /** Tag of the component that this module registers. */
@@ -40,14 +43,43 @@ function readTag(source: string, start: number, tag: string): { attributes: Attr
 	}
 }
 
-/** A JavaScript string literal that is safe inside a double-quoted attribute of a template. */
-function stringLiteral(value: string): string {
-	return `'${value.replace(/[^\x20-\x7e]|[\\'"<>&]/g, (character) => (character === '\\' ? '\\\\' : character === "'" ? "\\'" : `\\u${character.charCodeAt(0).toString(16).padStart(4, '0')}`))}'`
+/** Prefix of a module of icons, before {@link iconModuleNames}; the Vite plugin of the module serves it. */
+export const iconModulePrefix = 'virtual:meeko-icon/'
+
+/** Icons per module: `meeko dev` asks for each module by a URL with its names, and servers limit its length. */
+const iconsPerModule = 50
+
+/** Full names of the icons in the id of their module, without its prefix. */
+export function iconModuleNames(id: string): string[] {
+	return id.split(',')
 }
 
-/** The source of the object that `bind:resolved` receives. */
-function resolvedExpression(icons: ReadonlyMap<string, IconData>): string {
-	return `{${[...icons].map(([name, [viewBox, body]]) => `${stringLiteral(name)}:[${stringLiteral(viewBox)},${stringLiteral(body)}]`).join(',')}}`
+/** Source of the module of `names`, with an export for each: `i0`, `i1`… */
+export function iconModule(names: readonly string[], resolve: (name: string) => IconData): string {
+	return names.map((name, index) => `export const i${index} = ${JSON.stringify(resolve(name))};\n`).join('')
+}
+
+/** The imports of a component, which name each icon as `identifiers` says. */
+function iconImports(identifiers: ReadonlyMap<string, string>): string {
+	// Sorted, two components with the same icons share the module.
+	const names = [...identifiers.keys()].sort()
+	let imports = ''
+	for (let start = 0; start < names.length; start += iconsPerModule) {
+		const group = names.slice(start, start + iconsPerModule)
+		imports += `import { ${group.map((name, index) => `i${index} as ${identifiers.get(name)}`).join(', ')} } from '${iconModulePrefix}${group.join(',')}';`
+	}
+	return imports
+}
+
+/** Where the imports of a component go: the start of its client `<script>`, or a new one before everything. */
+function importInsertion(source: string, imports: string): { offset: number; text: string } {
+	const comments = [...source.matchAll(/<!--[\s\S]*?(?:-->|$)/g)]
+	for (const { index } of source.matchAll(/<script(?=[\s>])/g)) {
+		if (comments.some((comment) => index > comment.index && index < comment.index + comment[0].length)) continue
+		const tag = readTag(source, index, 'script')
+		if (tag && !tag.attributes.some((attribute) => attribute.name === 'server')) return { offset: tag.end, text: imports }
+	}
+	return { offset: 0, text: `<script lang="ts">${imports}</script>` }
 }
 
 /** Icon names written as string literals in a `bind:name` expression. */
@@ -59,16 +91,16 @@ export function literalNames(expression: string): string[] {
  * Adds the resolved icons to every configured icon component tag of a component source.
  *
  * @param source Text of the `.meeko` file.
- * @param resolve Resolves a full icon name; throws for an unknown icon.
+ * @param resolve Checks a full icon name and throws for an unknown one. `false` leaves it to the registry of `icon.include`.
  * @param tag Name of the autoimported component. By default, `UIIcon`.
  * @returns The new source and the resolved names, or `undefined` when nothing changes.
  * @throws {Error} When a literal `name` does not resolve, with the offset of its tag in `offset`.
  */
-export function transformIconTags(source: string, resolve: (name: string) => IconData, tag = iconTag): { code: string; names: string[] } | undefined {
+export function transformIconTags(source: string, resolve: (name: string) => boolean, tag = iconTag): { code: string; names: string[] } | undefined {
 	if (!source.includes(`<${tag}`)) return undefined
 	const skipped = skippedRanges(source)
 	const insertions: Array<{ offset: number; text: string }> = []
-	const names = new Set<string>()
+	const identifiers = new Map<string, string>()
 	const tagPattern = new RegExp(`<${tag.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?=[\\s/>])`, 'g')
 	for (const match of source.matchAll(tagPattern)) {
 		const offset = match.index
@@ -76,11 +108,11 @@ export function transformIconTags(source: string, resolve: (name: string) => Ico
 		const parsed = readTag(source, offset, tag)
 		if (!parsed) continue
 		if (parsed.attributes.some((attribute) => attribute.name === 'resolved' || attribute.name === 'bind:resolved')) continue
-		const icons = new Map<string, IconData>()
+		const icons = new Set<string>()
 		for (const attribute of parsed.attributes) {
 			if (attribute.name === 'name' && attribute.value !== undefined) {
 				try {
-					icons.set(attribute.value, resolve(attribute.value))
+					if (resolve(attribute.value)) icons.add(attribute.value)
 				} catch (error) {
 					throw Object.assign(new Error((error as Error).message, { cause: error }), { offset })
 				}
@@ -88,7 +120,7 @@ export function transformIconTags(source: string, resolve: (name: string) => Ico
 				// A literal inside an expression may be any string: only the names that resolve are embedded.
 				for (const name of literalNames(attribute.value)) {
 					try {
-						icons.set(name, resolve(name))
+						if (resolve(name)) icons.add(name)
 					} catch {
 						/* the type of `name` reports it; the runtime falls back to the registry */
 					}
@@ -96,13 +128,18 @@ export function transformIconTags(source: string, resolve: (name: string) => Ico
 			}
 		}
 		if (!icons.size) continue
-		for (const name of icons.keys()) names.add(name)
-		insertions.push({ offset: offset + 1 + tag.length, text: ` bind:resolved="${resolvedExpression(icons)}"` })
+		const entries = [...icons].map((name) => {
+			const identifier = identifiers.get(name) ?? `__meekoIcon${identifiers.size}`
+			identifiers.set(name, identifier)
+			return `'${name}':${identifier}`
+		})
+		insertions.push({ offset: offset + 1 + tag.length, text: ` bind:resolved="{${entries.join(',')}}"` })
 	}
 	if (!insertions.length) return undefined
+	insertions.push(importInsertion(source, iconImports(identifiers)))
 	let code = source
-	for (const { offset, text } of insertions.reverse()) code = code.slice(0, offset) + text + code.slice(offset)
-	return { code, names: [...names] }
+	for (const { offset, text } of insertions.sort((a, b) => b.offset - a.offset)) code = code.slice(0, offset) + text + code.slice(offset)
+	return { code, names: [...identifiers.keys()] }
 }
 
 /** Line and column (1-based) of `offset`, for errors. */
