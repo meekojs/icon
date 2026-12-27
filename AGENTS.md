@@ -13,18 +13,19 @@ Iconos de Iconify y SVG propios con `<UIIcon>`, resueltos y tipados al compilar.
 
 ## Comandos
 
-Requiere Node.js 24+ y pnpm 12.14.0.
+Requiere Bun 1.5.0 y Node.js 24+: Bun instala, construye, comprueba los tipos y ejecuta las pruebas unitarias; ESLint, Prettier y las pruebas de navegador usan Node.js.
 
-- `pnpm install`, `pnpm build`, `pnpm check`, `pnpm lint`, `pnpm format:check`.
-- `pnpm test` construye y ejecuta `tests/*.test.mjs`; `pnpm test:e2e`, las de navegador.
-- Las pruebas leen `dist/`: para una sola, `pnpm build` y después `node --test tests/<archivo>.test.mjs`.
-- La de navegador necesita Chromium (`pnpm exec playwright-core install chromium`) o la ruta de otro en `MEEKO_CHROME_PATH`.
+- `bun install`, `bun run build`, `bun run check`, `bun run lint`, `bun run format:check`. Con `run`: `bun build` y `bun test` son órdenes propias de Bun, no los scripts.
+- `bun run test` construye y ejecuta `tests/*.test.mjs`; `bun run test:unit`, sin construir; `bun run test:e2e`, las de navegador.
+- Las pruebas leen `dist/`: para una sola, `bun run build` y después `bun test tests/<archivo>.test.mjs --timeout 240000` (sin él, Bun corta cada prueba a los 5 s). Se escriben con `node:test` y también pasan con `node --test`, que es como las ejecuta `core-main.yml`.
+- La de navegador necesita Chromium (`bunx playwright-core install chromium`) o la ruta de otro en `MEEKO_CHROME_PATH`.
 
 ## Reglas
 
 - Los iconos se resuelven en el build: nada de peticiones a Iconify en ejecución.
 - Las colecciones (`@iconify-json/<colección>`) son dependencias del proyecto que las usa, no de este paquete.
 - Todo SVG propio pasa por `sanitize.ts`. Un cambio ahí necesita una prueba con un SVG hostil en `tests/sanitize.test.mjs`.
+- Los avisos de Dependabot no leen `bun.lock`: `audit.yml` ejecuta cada día `bun audit` y falla con una vulnerabilidad alta o crítica.
 - Si se distribuye material de terceros, actualiza `THIRD_PARTY_NOTICES.md`.
 - TypeScript, identificadores en inglés y JSDoc público en español. Los imports relativos en `src/` no llevan `.js`. No edites `dist/`.
 - `@meekojs/meeko` es peer y devDependency: si usas algo nuevo del núcleo, sube el mínimo del peer. `core-main.yml` prueba cada día contra su `main`.
