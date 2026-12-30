@@ -8,7 +8,7 @@ Iconos de Iconify y SVG propios con `<UIIcon>`, resueltos y tipados al compilar.
 - `src/collections.ts`, `transform.ts`, `declarations.ts`: lectura de colecciones, sustitución al compilar y tipos generados.
 - `src/sanitize.ts`: saneado de los SVG propios; `src/svg-styles.ts` pasa antes su CSS a atributos.
 - `src/app/`: componente, registro y estilos.
-- `scripts/`: construcción de `dist/`. `meeko-package.mjs` es el único sitio que sabe dónde están los archivos del `@meekojs/meeko` instalado.
+- `scripts/`: auxiliares de las pruebas. `meeko-package.mjs` es el único sitio que sabe dónde están los archivos del `@meekojs/meeko` instalado. `dist/` lo construye `meeko build-module` (`bun run build`), sin `src/app/styles/`, que se publica como fuente, ni `src/app/types/virtual.d.ts`, que solo sirve aquí.
 - `tests/`: pruebas `node:test`; `tests/fixtures/site/` es la aplicación de la prueba de navegador.
 
 ## Comandos
