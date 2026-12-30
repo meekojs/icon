@@ -5,7 +5,7 @@
 *.tsbuildinfo
 *.tgz
 dist/
-.dist-building/
+.dist-building*/
 node_modules/
 
 # Agent worktrees and local tooling state
